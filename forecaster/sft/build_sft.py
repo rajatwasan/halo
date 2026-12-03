@@ -1,7 +1,8 @@
 """Teacher trajectories to the Halo SFT dataset: the recall probe, calibration-filtered selection and the export.
 
 Writes ``<out>/sft.jsonl`` (``messages`` + ``tools`` rows for ``conversation_field: messages`` and
-``tools_field: tools``), ``stats.json`` and ``rl_excluded_ids.txt`` (questions the RL pool leaves out).
+``tools_field: tools``), ``selected_trajectories.jsonl`` (the same episodes as trajectories, for the evidence judge),
+``stats.json`` and ``rl_excluded_ids.txt`` (questions the RL pool leaves out).
 """
 
 import argparse
@@ -11,7 +12,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from forecaster.agent.prompt import TOOLS
-from forecaster.schema import Question, Trajectory, read_jsonl
+from forecaster.schema import Question, Trajectory, read_jsonl, write_jsonl
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +141,7 @@ def main(
     out_dir.mkdir(parents=True, exist_ok=True)
     with open(out_dir / "sft.jsonl", "w", encoding="utf-8") as f:
         f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    write_jsonl(out_dir / "selected_trajectories.jsonl", kept)
     excluded = sorted(rl_excluded(recalled, base_recalled))
     (out_dir / "rl_excluded_ids.txt").write_text("".join(f"{qid}\n" for qid in excluded), encoding="utf-8")
 

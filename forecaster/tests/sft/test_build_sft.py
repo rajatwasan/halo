@@ -9,7 +9,7 @@ from jinja2.ext import loopcontrols
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from forecaster.agent.prompt import FINAL_TURN_PROMPT, SYSTEM_PROMPT, TOOLS, render_question
-from forecaster.schema import Trajectory, write_jsonl
+from forecaster.schema import Trajectory, read_jsonl, write_jsonl
 from forecaster.sft import build_sft
 from forecaster.sft.build_sft import export_rows, flag_recalled, rl_excluded, select
 
@@ -248,6 +248,8 @@ def test_main_builds_dataset_from_train_only(questions, tmp_path):
     assert answers[train.id].endswith("<probability>0.1</probability>")
     assert (stats["selected"], stats["n_yes"], stats["n_no"], stats["recalled_by_teacher"]) == (2, 1, 1, 0)
     assert json.loads((tmp_path / "out/stats.json").read_text()) == stats
+    selected = read_jsonl(tmp_path / "out/selected_trajectories.jsonl", Trajectory)
+    assert [(t.question_id, t.probability) for t in selected] == [(train.id, 0.1), (yes.id, 0.9)]
 
     # A trajectory of a question outside the train split is a leak into SFT: refused, not filtered.
     write_jsonl(tmp_path / "t.jsonl", [_episode(train), _episode(val)])
