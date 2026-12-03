@@ -1,0 +1,273 @@
+import dataclasses
+import json
+from pathlib import Path
+
+import datasets
+import jinja2
+import pytest
+from jinja2.ext import loopcontrols
+from jinja2.sandbox import ImmutableSandboxedEnvironment
+
+from forecaster.agent.prompt import FINAL_TURN_PROMPT, SYSTEM_PROMPT, TOOLS, render_question
+from forecaster.schema import Trajectory, write_jsonl
+from forecaster.sft import build_sft
+from forecaster.sft.build_sft import export_rows, flag_recalled, rl_excluded, select
+
+REPO = Path(__file__).resolve().parents[3]
+TEMPLATE = REPO / "jinja-templates/gemma4/gemma4-reasoning-effort.jinja"
+
+
+def _traj(qid, outcome, p, *, seed=0, n_tool_calls=2, finish="answer"):
+    return Trajectory(
+        question_id=qid,
+        model="teacher",
+        seed=seed,
+        messages=[],
+        probability=p,
+        outcome=outcome,
+        brier=None if p is None else (p - outcome) ** 2,
+        n_tool_calls=n_tool_calls,
+        finish=finish,
+    )
+
+
+def _mirrored(trajs):
+    """Each trajectory and its YES/NO mirror image (``<id>~``), so the outcome balancing leaves the set alone."""
+    mirrors = [
+        _traj(
+            f"{t.question_id}~",
+            1 - t.outcome,
+            None if t.probability is None else 1 - t.probability,
+            seed=t.seed,
+            n_tool_calls=t.n_tool_calls,
+            finish=t.finish,
+        )
+        for t in trajs
+    ]
+    return trajs + mirrors
+
+
+def _ids(trajs):
+    return sorted(t.question_id for t in trajs if not t.question_id.endswith("~"))
+
+
+def _episode(q, p=0.2, reasoning="hidden chain of thought"):
+    """A full teacher episode: search, read, answer after the final-turn nudge, as ``run_episode`` writes it."""
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": render_question(q)},
+        {
+            "role": "assistant",
+            "content": "",
+            "reasoning_content": reasoning,
+            "tool_calls": [
+                {"id": "c0", "type": "function", "function": {"name": "search", "arguments": '{"query": "fed cut"}'}}
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c0", "name": "search", "content": "[1] Fed holds\nurl: https://e.com/a"},
+        {
+            "role": "assistant",
+            "content": "Reading the top hit.",
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "read", "arguments": '{"url": "https://e.com/a"}'},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "name": "read", "content": "Fed holds\n\nFutures imply 20%."},
+        {"role": "user", "content": FINAL_TURN_PROMPT},
+        {"role": "assistant", "content": f"Futures imply a low chance.\n<probability>{p}</probability>"},
+    ]
+    t = _traj(q.id, q.outcome, p)
+    t.messages = messages
+    return t
+
+
+def test_select_drops_format_errors_and_high_brier():
+    trajs = _mirrored(
+        [
+            _traj("a", 1, 0.9),
+            _traj("b", 1, None, finish="format_error"),
+            _traj("c", 1, None, finish="max_turns"),
+            _traj("d", 0, 0.6),  # brier 0.36
+            _traj("e", 0, 0.1, finish="error"),
+            _traj("f", 0, 0.38),  # brier 0.1444, kept at the default 0.15
+        ]
+    )
+    assert _ids(select(trajs)) == ["a", "f"]
+    assert _ids(select(trajs, max_brier=0.05)) == ["a"]
+
+
+def test_select_balances_yes_no_within_10pct():
+    assert select([_traj("only-yes", 1, 0.95)]) == [], "one class alone cannot be balanced"
+    yes = [_traj(f"y{i}", 1, 0.95 - i * 0.01) for i in range(30)]
+    no = [_traj(f"n{i}", 0, 0.1) for i in range(10)]
+    kept = select(yes + no)
+    n_yes = sum(t.outcome for t in kept)
+    n_no = len(kept) - n_yes
+    assert n_no == 10, "the minority class is never cut"
+    assert abs(n_yes - n_no) <= 0.1 * len(kept)
+    assert n_yes == 12  # the largest majority within 10%: (12 - 10) / 22 <= 0.1, (13 - 10) / 23 > 0.1
+    # The majority keeps its best-scored trajectories.
+    assert {t.question_id for t in kept if t.outcome == 1} == {f"y{i}" for i in range(12)}
+
+
+def test_select_one_per_question_best_brier():
+    trajs = [_traj("q", 1, 0.8, seed=0), _traj("q", 1, 0.95, seed=1), _traj("q", 1, 0.85, seed=2)]
+    trajs += [_traj("r", 0, 0.1, seed=s) for s in range(3)]
+    kept = select(trajs)
+    assert [(t.question_id, t.seed) for t in kept] == [("q", 1), ("r", 0)]
+    assert len(select(trajs, per_question=2)) == 4
+
+
+def test_select_drops_no_evidence():
+    kept = select(_mirrored([_traj("a", 1, 0.95, n_tool_calls=0), _traj("b", 0, 0.05, n_tool_calls=1)]))
+    assert _ids(kept) == ["b"]
+
+
+def test_recall_probe_flags_known_questions():
+    market = {"known": 0.3, "near_market": 0.8, "wrong": 0.3}
+    probes = [
+        _traj("known", 1, 0.95, n_tool_calls=0),  # right, confident, far above the market: memorized
+        _traj("near_market", 1, 0.95, n_tool_calls=0),  # right but the market agreed: not evidence of recall
+        _traj("wrong", 0, 0.95, n_tool_calls=0),  # confident and wrong
+        _traj("vague", 1, 0.6, n_tool_calls=0),
+        _traj("unparsed", 1, None, n_tool_calls=0, finish="format_error"),
+        _traj("unpriced", 1, 0.99, n_tool_calls=0),  # no market price to measure the gap against
+    ]
+    assert flag_recalled(probes, market) == {"known"}
+    # One confident, correct rollout among several is enough to flag.
+    probes.append(_traj("vague", 1, 0.99, seed=1, n_tool_calls=0))
+    assert flag_recalled(probes, {**market, "vague": 0.5}) == {"known", "vague"}
+
+
+def test_recall_probe_refuses_search_trajectories():
+    with pytest.raises(ValueError, match="no-search"):
+        flag_recalled([_traj("a", 1, 0.95, n_tool_calls=1)], {"a": 0.1})
+
+
+def test_rl_excludes_only_what_both_models_recall():
+    assert rl_excluded(teacher={"a", "b"}, base={"b", "c"}) == {"b"}
+    # Without a base-model probe every teacher-recalled question stays out of RL too.
+    assert rl_excluded(teacher={"a", "b"}, base=None) == {"a", "b"}
+
+
+def _render(row: dict) -> str:
+    """Render a row as Halo's SFT text path does: JSON tools and wire-form arguments parsed, then the chat template."""
+
+    def raise_exception(message):
+        raise jinja2.TemplateError(message)
+
+    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True, extensions=[loopcontrols])
+    env.globals["raise_exception"] = raise_exception
+    messages = []
+    for m in row["messages"]:
+        m = dict(m)
+        if m.get("tool_calls"):
+            m["tool_calls"] = [
+                {**tc, "function": {**tc["function"], "arguments": json.loads(tc["function"]["arguments"])}}
+                for tc in m["tool_calls"]
+            ]
+        messages.append(m)
+    return env.from_string(TEMPLATE.read_text()).render(
+        messages=messages, tools=json.loads(row["tools"]), bos_token="<bos>", add_generation_prompt=False
+    )
+
+
+def test_export_matches_halo_sft_schema(questions, tmp_path):
+    q = next(q for q in questions if q.id == "pm-001")
+    rows = export_rows([_episode(q)])
+    (row,) = rows
+
+    # The columns the SFT config names: conversation_field messages, tools_field tools (JSON text, one Arrow type).
+    assert json.loads(row["tools"]) == TOOLS
+    assert row["question_id"] == "pm-001"
+    roles = [m["role"] for m in row["messages"]]
+    assert roles == ["system", "user", "assistant", "tool", "assistant", "tool", "user", "assistant"]
+    assert all(set(m) <= {"role", "content", "tool_calls", "tool_call_id", "name"} for m in row["messages"])
+    assert all(isinstance(m["content"], str) for m in row["messages"])
+    # The teacher's hidden reasoning is not distilled: the student answers with thinking off, in visible text.
+    assert "hidden chain of thought" not in json.dumps(row)
+    call = row["messages"][2]["tool_calls"][0]
+    assert isinstance(call["function"]["arguments"], str)  # wire form; Halo parses it per template
+    assert json.loads(call["function"]["arguments"]) == {"query": "fed cut"}
+
+    # Through an Arrow round trip (every message gains every key, null-filled) the template still renders the
+    # tool declarations, both calls with their arguments and the answer, and nothing the struct union adds.
+    path = tmp_path / "sft.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (arrow_row,) = datasets.load_dataset("json", data_files=str(path), split="train")
+    text = _render(arrow_row)
+    assert text.count("<|tool>declaration:") == 2
+    assert '<|tool_call>call:search{query:<|"|>fed cut<|"|>}<tool_call|>' in text
+    assert '<|tool_call>call:read{url:<|"|>https://e.com/a<|"|>}<tool_call|>' in text
+    assert "<|tool_response>response:search{value:" in text
+    assert text.rstrip().endswith("<probability>0.2</probability><turn|>")
+    assert "null" not in text and "None" not in text
+    assert text == _render(row)
+
+
+def test_export_drops_unrun_calls_of_the_final_turn(questions):
+    q = next(q for q in questions if q.id == "pm-001")
+    t = _episode(q)
+    t.messages[-1]["tool_calls"] = [
+        {"id": "c9", "type": "function", "function": {"name": "search", "arguments": '{"query": "more"}'}}
+    ]
+    (row,) = export_rows([t])
+    assert "tool_calls" not in row["messages"][-1]
+    assert row["messages"][-1]["content"].endswith("<probability>0.2</probability>")
+
+
+def test_export_refuses_non_answer(questions):
+    q = next(q for q in questions if q.id == "pm-001")
+    bad = _episode(q)
+    bad.finish = "format_error"
+    with pytest.raises(ValueError, match="format_error"):
+        export_rows([bad])
+
+
+def test_main_builds_dataset_from_train_only(questions, tmp_path):
+    train = next(q for q in questions if q.split == "train")  # outcome 0
+    yes = dataclasses.replace(train, id="pm-001-yes", outcome=1)
+    val = next(q for q in questions if q.split == "val")
+    write_jsonl(tmp_path / "q.jsonl", [*questions, yes])
+    write_jsonl(tmp_path / "t.jsonl", [_episode(train, p=0.1), _episode(train, p=0.3), _episode(yes, p=0.9)])
+    write_jsonl(tmp_path / "probe.jsonl", [_traj(train.id, 0, 0.5, n_tool_calls=0)])
+
+    stats = build_sft.main(
+        questions=str(tmp_path / "q.jsonl"),
+        trajectories=[str(tmp_path / "t.jsonl")],
+        probe=str(tmp_path / "probe.jsonl"),
+        out=str(tmp_path / "out"),
+    )
+    rows = [json.loads(line) for line in (tmp_path / "out/sft.jsonl").read_text().splitlines()]
+    answers = {r["question_id"]: r["messages"][-1]["content"] for r in rows}
+    assert answers.keys() == {train.id, yes.id}
+    assert answers[train.id].endswith("<probability>0.1</probability>")
+    assert (stats["selected"], stats["n_yes"], stats["n_no"], stats["recalled_by_teacher"]) == (2, 1, 1, 0)
+    assert json.loads((tmp_path / "out/stats.json").read_text()) == stats
+
+    # A trajectory of a question outside the train split is a leak into SFT: refused, not filtered.
+    write_jsonl(tmp_path / "t.jsonl", [_episode(train), _episode(val)])
+    with pytest.raises(ValueError, match="ks-002"):
+        build_sft.main(
+            questions=str(tmp_path / "q.jsonl"), trajectories=[str(tmp_path / "t.jsonl")], out=str(tmp_path / "o2")
+        )
+
+
+def test_main_drops_questions_the_teacher_recalls(questions, tmp_path):
+    train = next(q for q in questions if q.split == "train")  # outcome 0, market 0.22
+    write_jsonl(tmp_path / "q.jsonl", questions)
+    write_jsonl(tmp_path / "t.jsonl", [_episode(train, p=0.1)])
+    write_jsonl(tmp_path / "probe.jsonl", [_traj(train.id, 0, 0.02, n_tool_calls=0)])  # 0.2 from the market
+    stats = build_sft.main(
+        questions=str(tmp_path / "q.jsonl"),
+        trajectories=[str(tmp_path / "t.jsonl")],
+        probe=str(tmp_path / "probe.jsonl"),
+        out=str(tmp_path / "out"),
+        recall_market_gap=0.15,
+    )
+    assert stats["recalled_by_teacher"] == 1 and stats["selected"] == 0
+    assert (tmp_path / "out/rl_excluded_ids.txt").read_text().split() == [train.id]

@@ -1,0 +1,182 @@
+"""Teacher trajectories to the Halo SFT dataset: the recall probe, calibration-filtered selection and the export.
+
+Writes ``<out>/sft.jsonl`` (``messages`` + ``tools`` rows for ``conversation_field: messages`` and
+``tools_field: tools``), ``stats.json`` and ``rl_excluded_ids.txt`` (questions the RL pool leaves out).
+"""
+
+import argparse
+import json
+import logging
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from forecaster.agent.prompt import TOOLS
+from forecaster.schema import Question, Trajectory, read_jsonl
+
+logger = logging.getLogger(__name__)
+
+# A no-search answer this close to the outcome, and this far from the market price at the forecast date, reads as
+# recall of the resolution rather than a forecast.
+RECALL_OUTCOME_MARGIN = 0.1
+RECALL_MARKET_GAP = 0.3
+MESSAGE_KEYS = ("role", "content", "tool_calls", "tool_call_id", "name")
+
+
+def flag_recalled(
+    probe: list[Trajectory],
+    market: dict[str, float],
+    outcome_margin: float = RECALL_OUTCOME_MARGIN,
+    market_gap: float = RECALL_MARKET_GAP,
+) -> set[str]:
+    """Questions where any no-search probe answer lies within ``outcome_margin`` of the outcome and more than
+    ``market_gap`` from the market price. A question without a market price is never flagged. Raises on a
+    trajectory that called a tool: the probe must run with ``search=False``."""
+    flagged = set()
+    for t in probe:
+        if t.n_tool_calls:
+            raise ValueError(
+                f"Probe trajectory {t.question_id} seed {t.seed} made {t.n_tool_calls} tool calls; the recall probe "
+                f"reads no-search episodes only (run_episode(search=False), teacher.py --probe-out)."
+            )
+        p, m = t.probability, market.get(t.question_id)
+        if p is None or t.outcome is None or m is None:
+            continue
+        if abs(p - t.outcome) < outcome_margin and abs(p - m) > market_gap:
+            flagged.add(t.question_id)
+    return flagged
+
+
+def rl_excluded(teacher: set[str], base: set[str] | None) -> set[str]:
+    """Questions RL leaves out: those both the teacher and the base model recall. With no base-model probe, every
+    question the teacher recalls."""
+    return set(teacher) if base is None else teacher & base
+
+
+def select(trajs: list[Trajectory], max_brier: float = 0.15, per_question: int = 1) -> list[Trajectory]:
+    """Valid answers backed by at least one tool call with Brier at most ``max_brier``; the ``per_question`` best
+    of each question; then the majority outcome cut to its best-scored trajectories until YES and NO counts differ
+    by at most 10% of the total. Order: by question id, then Brier."""
+    by_question: dict[str, list[Trajectory]] = defaultdict(list)
+    for t in trajs:
+        if t.finish == "answer" and t.brier is not None and t.n_tool_calls > 0 and t.brier <= max_brier:
+            by_question[t.question_id].append(t)
+    kept = [t for qid in sorted(by_question) for t in sorted(by_question[qid], key=_rank)[:per_question]]
+
+    yes = sorted((t for t in kept if t.outcome == 1), key=_rank)
+    no = sorted((t for t in kept if t.outcome == 0), key=_rank)
+    minority, majority = sorted((yes, no), key=len)
+    # The largest majority m with m - n <= 0.1 (m + n), i.e. 9m <= 11n.
+    keep = {id(t) for t in minority + majority[: 11 * len(minority) // 9]}
+    return [t for t in kept if id(t) in keep]
+
+
+def _rank(t: Trajectory) -> tuple[float, int]:
+    return t.brier, t.seed
+
+
+def _sft_message(message: dict, last: bool) -> dict:
+    # The teacher's hidden reasoning is not distilled: the student answers with thinking off, in visible text.
+    out = {k: message[k] for k in MESSAGE_KEYS if k in message}
+    out["content"] = out.get("content") or ""
+    if last:
+        # Calls beside the final answer were never run, so no tool reply follows them.
+        out.pop("tool_calls", None)
+    return out
+
+
+def export_rows(trajs: list[Trajectory]) -> list[dict]:
+    """One SFT row per trajectory: ``messages`` in the OpenAI shape with each call's arguments as JSON text (Halo
+    parses them per template), ``tools`` as JSON text, plus ``question_id``. Raises on a trajectory that did not
+    finish with a parsed answer."""
+    tools_json = json.dumps(TOOLS)
+    rows = []
+    for t in trajs:
+        if t.finish != "answer" or t.messages[-1]["role"] != "assistant":
+            raise ValueError(
+                f"Trajectory {t.question_id} seed {t.seed} finished '{t.finish}'; only answered episodes are "
+                f"exported (filter them with select)."
+            )
+        last = len(t.messages) - 1
+        messages = [_sft_message(m, i == last) for i, m in enumerate(t.messages)]
+        rows.append({"question_id": t.question_id, "messages": messages, "tools": tools_json})
+    return rows
+
+
+def main(
+    questions: str,
+    trajectories: list[str],
+    out: str,
+    probe: str | None = None,
+    base_probe: str | None = None,
+    max_brier: float = 0.15,
+    per_question: int = 1,
+    recall_outcome_margin: float = RECALL_OUTCOME_MARGIN,
+    recall_market_gap: float = RECALL_MARKET_GAP,
+) -> dict:
+    """Build the SFT dataset under ``out`` and return its stats. Raises on a trajectory whose question is not in
+    the train split: anything else in SFT is a leak into val, test or fresh."""
+    qs = {q.id: q for q in read_jsonl(questions, Question)}
+    trajs = [t for path in trajectories for t in read_jsonl(path, Trajectory)]
+    leaked = sorted({t.question_id for t in trajs if t.question_id not in qs or qs[t.question_id].split != "train"})
+    if leaked:
+        raise ValueError(
+            f"Trajectories of {len(leaked)} questions outside the train split ({', '.join(leaked[:10])}): SFT trains "
+            f"on train questions only. Generate teacher trajectories from the train split (teacher.py does)."
+        )
+
+    market = {q.id: q.market_prob for q in qs.values() if q.market_prob is not None}
+    recalled = set()
+    if probe:
+        recalled = flag_recalled(read_jsonl(probe, Trajectory), market, recall_outcome_margin, recall_market_gap)
+    base_recalled = None
+    if base_probe:
+        base_recalled = flag_recalled(
+            read_jsonl(base_probe, Trajectory), market, recall_outcome_margin, recall_market_gap
+        )
+
+    kept = select([t for t in trajs if t.question_id not in recalled], max_brier, per_question)
+    rows = export_rows(kept)
+    out_dir = Path(out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with open(out_dir / "sft.jsonl", "w", encoding="utf-8") as f:
+        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    excluded = sorted(rl_excluded(recalled, base_recalled))
+    (out_dir / "rl_excluded_ids.txt").write_text("".join(f"{qid}\n" for qid in excluded), encoding="utf-8")
+
+    n_yes = sum(t.outcome for t in kept)
+    stats = {
+        "trajectories": len(trajs),
+        "questions": len({t.question_id for t in trajs}),
+        "finish_counts": dict(Counter(t.finish for t in trajs)),
+        "recalled_by_teacher": len(recalled),
+        "recalled_by_base": None if base_recalled is None else len(base_recalled),
+        "rl_excluded": len(excluded),
+        "selected": len(kept),
+        "n_yes": n_yes,
+        "n_no": len(kept) - n_yes,
+        "mean_brier_selected": sum(t.brier for t in kept) / len(kept) if kept else None,
+        "mean_tool_calls_selected": sum(t.n_tool_calls for t in kept) / len(kept) if kept else None,
+        "max_brier": max_brier,
+        "per_question": per_question,
+    }
+    (out_dir / "stats.json").write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
+    return stats
+
+
+def cli(argv: list[str] | None = None) -> dict:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--questions", required=True, help="Questions JSONL (every split; only train is used).")
+    parser.add_argument("--trajectories", required=True, nargs="+", help="Teacher trajectory JSONL files.")
+    parser.add_argument("--out", required=True, help="Output directory.")
+    parser.add_argument("--probe", help="The teacher's no-search recall-probe trajectories.")
+    parser.add_argument("--base-probe", help="The base model's no-search recall-probe trajectories (for the RL pool).")
+    parser.add_argument("--max-brier", type=float, default=0.15)
+    parser.add_argument("--per-question", type=int, default=1)
+    parser.add_argument("--recall-outcome-margin", type=float, default=RECALL_OUTCOME_MARGIN)
+    parser.add_argument("--recall-market-gap", type=float, default=RECALL_MARKET_GAP)
+    return main(**vars(parser.parse_args(argv)))
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logger.info("SFT dataset stats: %s", json.dumps(cli()))
