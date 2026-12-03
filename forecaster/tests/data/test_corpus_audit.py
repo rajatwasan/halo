@@ -158,3 +158,35 @@ def test_query_client_from_env_requires_explicit_settings(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(QueryError, match="NEBIUS_BASE_URL"):
         QueryClient.from_env()
+
+
+def test_audit_splits_batches_by_serialized_messages_without_truncating(question):
+    client = Mock()
+    observed = []
+
+    def complete(messages):
+        assert len(json.dumps(messages)) <= 3500
+        documents = json.loads(messages[-1]["content"])["documents"]
+        observed.extend(documents)
+        return verdicts(*[(item["doc_id"], False, "safe") for item in documents])
+
+    client.complete.side_effect = complete
+    documents = [doc(str(index), text='quoted "evidence" ' * 60) for index in range(5)]
+    kept = Auditor(client, max_batch_chars=3500).filter(question, documents)
+    assert kept == documents
+    assert client.complete.call_count > 1
+    assert [(item["doc_id"], item["text"]) for item in observed] == [(item.doc_id, item.text) for item in documents]
+
+
+def test_audit_oversized_document_rejected_before_any_endpoint_call(question):
+    client = Mock()
+    documents = [doc("small"), doc("oversized", text="z" * 4000)]
+    with pytest.raises(AuditError, match="max_batch_chars"):
+        Auditor(client, batch_size=1, max_batch_chars=3500).filter(question, documents)
+    client.complete.assert_not_called()
+
+
+@pytest.mark.parametrize("limit", [0, -1, 1.5, True])
+def test_audit_batch_character_budget_must_be_positive_integer(limit):
+    with pytest.raises(ValueError, match="max_batch_chars"):
+        Auditor(Mock(), max_batch_chars=limit)
