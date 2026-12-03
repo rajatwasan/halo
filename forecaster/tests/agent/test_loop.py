@@ -1,0 +1,188 @@
+import json
+from datetime import date
+
+import pytest
+
+from forecaster.agent.loop import run_episode
+from forecaster.agent.prompt import MAX_TURNS, NO_SEARCH_SYSTEM_PROMPT, READ_MAX_CHARS, SNIPPET_CHARS, TOOLS
+from forecaster.retrieval import CorpusIndex
+from forecaster.schema import Doc
+from forecaster.tests.scripted_client import ScriptedClient, tool_call, turn
+
+
+@pytest.fixture
+def fed(questions, docs):
+    q = next(q for q in questions if q.id == "pm-001")
+    return q, CorpusIndex([d for d in docs if d.question_id == q.id], cutoff=q.forecast_date)
+
+
+def _tool_messages(traj):
+    return [m for m in traj.messages if m["role"] == "tool"]
+
+
+def test_loop_executes_search_then_answers(fed):
+    q, index = fed
+    client = ScriptedClient(
+        [
+            turn(tool_calls=[tool_call("search", {"query": "fed rate cut march"})]),
+            turn(tool_calls=[tool_call("read", {"url": "https://example.com/fed-day-before"}, "call_1")]),
+            turn("Futures price a low chance.\n<probability>0.18</probability>"),
+        ]
+    )
+    traj = run_episode(client, "m", q, index, seed=3)
+
+    assert traj.finish == "answer"
+    assert traj.probability == 0.18
+    assert traj.outcome == 0
+    assert traj.brier == pytest.approx(0.18**2)
+    assert traj.n_tool_calls == 2
+    assert (traj.question_id, traj.model, traj.seed) == ("pm-001", "m", 3)
+
+    search_result, read_result = (json.loads(m["content"]) for m in _tool_messages(traj))
+    assert {d["url"] for d in search_result} == {
+        "https://example.com/fed-holds-january",
+        "https://example.com/fed-day-before",
+    }
+    assert set(search_result[0]) == {"title", "url", "published_date", "snippet"}
+    assert all(d["published_date"] < "2026-03-01" for d in search_result)
+    assert read_result["url"] == "https://example.com/fed-day-before"
+    assert _tool_messages(traj)[1]["tool_call_id"] == "call_1"
+
+    first = client.requests[0]
+    assert first["tools"] == TOOLS and first["seed"] == 3 and first["model"] == "m"
+    assert [m["role"] for m in first["messages"]] == ["system", "user"]
+    assert "outcome" not in first["messages"][1]["content"].lower()
+    # Every later request carries the full history, tool results included.
+    assert [m["role"] for m in client.requests[2]["messages"]] == [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+    ]
+
+
+def test_loop_truncates_snippets_and_read_text(questions):
+    q = questions[0]
+    long = Doc(q.id, "big", "https://example.com/big", "fed", date(2026, 2, 1), "fed " * 10_000, "q", "gdelt")
+    client = ScriptedClient(
+        [
+            turn(tool_calls=[tool_call("search", {"query": "fed"})]),
+            turn(tool_calls=[tool_call("read", {"url": long.url})]),
+            turn("<probability>0.5</probability>"),
+        ]
+    )
+    traj = run_episode(client, "m", q, CorpusIndex([long], cutoff=q.forecast_date), seed=0)
+    search_result, read_result = (json.loads(m["content"]) for m in _tool_messages(traj))
+    assert len(search_result[0]["snippet"]) == SNIPPET_CHARS
+    assert len(read_result["text"]) == READ_MAX_CHARS
+
+
+def test_loop_handles_empty_search(questions):
+    q = questions[0]
+    client = ScriptedClient(
+        [
+            turn(tool_calls=[tool_call("search", {"query": "anything"})]),
+            turn("Nothing found, falling back to the base rate.\n<probability>0.3</probability>"),
+        ]
+    )
+    traj = run_episode(client, "m", q, CorpusIndex([], cutoff=q.forecast_date), seed=0)
+    assert json.loads(_tool_messages(traj)[0]["content"]) == []
+    assert traj.finish == "answer" and traj.probability == 0.3
+
+
+def test_loop_read_of_dropped_doc_is_tool_error(fed):
+    q, index = fed
+    # Published on the forecast date: the index dropped it, so read must not leak its text.
+    client = ScriptedClient(
+        [
+            turn(tool_calls=[tool_call("read", {"url": "https://example.com/fed-on-forecast-date"})]),
+            turn("<probability>0.2</probability>"),
+        ]
+    )
+    traj = run_episode(client, "m", q, index, seed=0)
+    assert set(json.loads(_tool_messages(traj)[0]["content"])) == {"error"}
+
+
+def test_loop_max_turns_sets_finish(fed):
+    q, index = fed
+    client = ScriptedClient(lambda _: turn(tool_calls=[tool_call("search", {"query": "fed"})]))
+    traj = run_episode(client, "m", q, index, seed=0, max_turns=4)
+    assert traj.finish == "max_turns"
+    assert traj.probability is None and traj.brier is None
+    assert len(client.requests) == 4 and traj.n_tool_calls == 4
+
+
+def test_loop_default_max_turns(fed):
+    q, index = fed
+    client = ScriptedClient(lambda _: turn(tool_calls=[tool_call("search", {"query": "fed"})]))
+    run_episode(client, "m", q, index, seed=0)
+    assert len(client.requests) == MAX_TURNS
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        tool_call("search", "{not json"),
+        tool_call("search", {"q": "missing the query key"}),
+        tool_call("search", "[1, 2]"),
+        tool_call("read", {"url": 7}),
+        tool_call("browse", {"url": "https://example.com"}),
+    ],
+)
+def test_loop_malformed_tool_args_returns_tool_error(fed, call):
+    q, index = fed
+    client = ScriptedClient([turn(tool_calls=[call]), turn("<probability>0.4</probability>")])
+    traj = run_episode(client, "m", q, index, seed=0)
+    (result,) = _tool_messages(traj)
+    assert set(json.loads(result["content"])) == {"error"}
+    assert result["tool_call_id"] == call.id
+    assert traj.finish == "answer" and traj.probability == 0.4
+
+
+@pytest.mark.parametrize("content", ["I think 70%", "<probability>1.3</probability>", "", None])
+def test_loop_format_error_when_no_probability(fed, content):
+    q, index = fed
+    traj = run_episode(ScriptedClient([turn(content)]), "m", q, index, seed=0)
+    assert traj.finish == "format_error"
+    assert traj.probability is None and traj.brier is None
+
+
+def test_loop_client_failure_sets_error(fed):
+    q, index = fed
+
+    def fail(_):
+        raise ConnectionError("endpoint down")
+
+    traj = run_episode(ScriptedClient(fail), "m", q, index, seed=0)
+    assert traj.finish == "error" and traj.probability is None
+
+
+def test_loop_unresolved_question_has_no_brier(questions):
+    q = next(q for q in questions if q.outcome is None)
+    traj = run_episode(
+        ScriptedClient([turn("<probability>0.6</probability>")]), "m", q, CorpusIndex([], q.forecast_date), 0
+    )
+    assert traj.probability == 0.6 and traj.outcome is None and traj.brier is None
+
+
+def test_no_search_ablation_sends_no_tools(fed):
+    q, _ = fed
+    client = ScriptedClient([turn("<probability>0.25</probability>")])
+    traj = run_episode(client, "m", q, None, seed=0, search=False)
+    (request,) = client.requests
+    assert "tools" not in request
+    assert request["messages"][0]["content"] == NO_SEARCH_SYSTEM_PROMPT
+    assert "search(" not in NO_SEARCH_SYSTEM_PROMPT and "<probability>" in NO_SEARCH_SYSTEM_PROMPT
+    assert traj.finish == "answer" and traj.n_tool_calls == 0
+
+
+def test_no_search_ablation_refuses_stray_tool_calls(fed):
+    q, _ = fed
+    client = ScriptedClient(
+        [turn(tool_calls=[tool_call("search", {"query": "fed"})]), turn("<probability>0.25</probability>")]
+    )
+    traj = run_episode(client, "m", q, None, seed=0, search=False)
+    assert set(json.loads(_tool_messages(traj)[0]["content"])) == {"error"}
+    assert traj.probability == 0.25
