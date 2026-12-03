@@ -8,6 +8,7 @@ import logging
 
 from forecaster.agent.parse import parse_probability
 from forecaster.agent.prompt import (
+    FINAL_TURN_PROMPT,
     MAX_TURNS,
     NO_SEARCH_SYSTEM_PROMPT,
     READ_MAX_CHARS,
@@ -88,7 +89,8 @@ def run_episode(
     """Run one episode on ``q`` and return its trajectory; never raises on a model or endpoint failure.
 
     ``finish`` is ``answer`` (a valid ``<probability>``), ``format_error`` (a final turn without one),
-    ``max_turns`` (still calling tools after ``max_turns`` requests) or ``error`` (the endpoint failed).
+    ``max_turns`` (still calling tools on the last of ``max_turns`` requests, which asks for the answer with
+    ``FINAL_TURN_PROMPT`` and ``tool_choice="none"``) or ``error`` (the endpoint failed).
     ``search=False`` is the no-search ablation: no tools are offered and ``index`` is not read.
     """
     messages = [
@@ -101,11 +103,15 @@ def run_episode(
     n_tool_calls = 0
     probability = None
     finish = "max_turns"
-    for _ in range(max_turns):
+    for turn in range(max_turns):
+        final = turn == max_turns - 1
+        if final and search:
+            messages.append({"role": "user", "content": FINAL_TURN_PROMPT})
         try:
             # Reasoning stays in the trajectory for distillation but is not replayed, as chat templates drop it.
             sent = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
-            response = client.chat.completions.create(messages=sent, **request)
+            extra = {"tool_choice": "none"} if final and search else {}
+            response = client.chat.completions.create(messages=sent, **request, **extra)
             message = response.choices[0].message
         except Exception as e:
             logger.warning("Episode %s seed %d: request to %s failed: %r", q.id, seed, model, e)
@@ -114,9 +120,10 @@ def run_episode(
         assistant = _assistant_message(message)
         messages.append(assistant)
         tool_calls = assistant.get("tool_calls", [])
-        if not tool_calls:
+        if final or not tool_calls:
+            # Tool calls on the final turn are not run; a tagged answer beside them still counts.
             probability = parse_probability(assistant["content"])
-            finish = "answer" if probability is not None else "format_error"
+            finish = "answer" if probability is not None else "max_turns" if tool_calls else "format_error"
             break
         for tc in tool_calls:
             n_tool_calls += 1

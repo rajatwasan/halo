@@ -4,7 +4,14 @@ from datetime import date
 import pytest
 
 from forecaster.agent.loop import run_episode
-from forecaster.agent.prompt import MAX_TURNS, NO_SEARCH_SYSTEM_PROMPT, READ_MAX_CHARS, SNIPPET_CHARS, TOOLS
+from forecaster.agent.prompt import (
+    FINAL_TURN_PROMPT,
+    MAX_TURNS,
+    NO_SEARCH_SYSTEM_PROMPT,
+    READ_MAX_CHARS,
+    SNIPPET_CHARS,
+    TOOLS,
+)
 from forecaster.retrieval import CorpusIndex
 from forecaster.schema import Doc
 from forecaster.tests.scripted_client import ScriptedClient, tool_call, turn
@@ -111,7 +118,34 @@ def test_loop_max_turns_sets_finish(fed):
     traj = run_episode(client, "m", q, index, seed=0, max_turns=4)
     assert traj.finish == "max_turns"
     assert traj.probability is None and traj.brier is None
-    assert len(client.requests) == 4 and traj.n_tool_calls == 4
+    # Calls made on the final turn, where tools are refused, are not run.
+    assert len(client.requests) == 4 and traj.n_tool_calls == 3
+    assert [m["role"] for m in traj.messages[-2:]] == ["user", "assistant"]
+
+
+def test_loop_final_turn_asks_for_the_answer_without_tools(fed):
+    q, index = fed
+    client = ScriptedClient(
+        lambda kw: (
+            turn("<probability>0.3</probability>")
+            if kw.get("tool_choice") == "none"
+            else turn(tool_calls=[tool_call("search", {"query": "fed"})])
+        )
+    )
+    traj = run_episode(client, "m", q, index, seed=0, max_turns=3)
+    assert traj.finish == "answer" and traj.probability == 0.3 and traj.n_tool_calls == 2
+    *earlier, last = client.requests
+    assert all("tool_choice" not in r for r in earlier)
+    assert last["tools"] == TOOLS and last["tool_choice"] == "none"
+    assert last["messages"][-1] == {"role": "user", "content": FINAL_TURN_PROMPT}
+    assert FINAL_TURN_PROMPT not in json.dumps(earlier)
+
+
+def test_loop_answer_before_final_turn_gets_no_nudge(fed):
+    q, index = fed
+    client = ScriptedClient([turn("<probability>0.3</probability>")])
+    traj = run_episode(client, "m", q, index, seed=0)
+    assert FINAL_TURN_PROMPT not in json.dumps(traj.messages)
 
 
 def test_loop_default_max_turns(fed):
@@ -202,3 +236,16 @@ def test_loop_keeps_reasoning_in_trajectory_but_never_sends_it(fed):
         "Futures say low.",
     ]
     assert all("reasoning_content" not in m for r in client.requests for m in r["messages"])
+
+
+def test_loop_final_turn_answer_beside_a_tool_call_counts(fed):
+    q, index = fed
+    client = ScriptedClient(
+        lambda kw: (
+            turn("<probability>0.35</probability>", tool_calls=[tool_call("search", {"query": "x"})])
+            if kw.get("tool_choice") == "none"
+            else turn(tool_calls=[tool_call("search", {"query": "fed"})])
+        )
+    )
+    traj = run_episode(client, "m", q, index, seed=0, max_turns=2)
+    assert traj.finish == "answer" and traj.probability == 0.35 and traj.n_tool_calls == 1
