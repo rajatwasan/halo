@@ -204,6 +204,51 @@ def test_outcome_and_market_price_never_reach_the_conversation(build_env, questi
     shown = "\n".join(m.content for m in step.trajectory.messages if m.role != "assistant")
     assert str(question.market_prob) not in shown
     assert "outcome" not in shown.lower()
+    sample = env._scoring_sample(step.trajectory)
+    assert sample.reference is None
+    assert not sample.facts
+    assert set(step.trajectory.info["context"]) == {"id"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I think 70%.",
+        "<probability>1.3</probability>",
+        "<probability>0.2</probability> <probability>70%</probability>",
+    ],
+)
+def test_an_unparseable_answer_is_no_answer_to_an_external_scorer(build_env, text):
+    env = build_env()
+    step = _answer(env, "pm-001", text)
+    assert step.done
+    assert env._scoring_sample(step.trajectory).final_answer is None
+
+
+def test_a_parseable_answer_is_what_an_external_scorer_reads(build_env):
+    env = build_env()
+    step = _answer(env, "pm-001", ANSWER.format(p="0.3"))
+    assert env._scoring_sample(step.trajectory).final_answer == ANSWER.format(p="0.3")
+
+
+def test_a_refused_read_does_not_spend_the_read_budget(build_env):
+    env = build_env(tool_budgets={"read": 1})
+    episode = _start(env, "pm-001")
+    env.step([episode], [""], [_call("read", url="https://example.com/invented")])
+    step = env.step([episode], [""], [_call("read", url="https://example.com/fed-holds-january")])[0]
+    reply = step.trajectory.messages[-1].content
+    assert "https://example.com/fed-holds-january" in reply
+    assert "budget" not in reply
+
+
+def test_a_cut_off_turn_is_asked_for_a_call_or_the_answer(build_env):
+    env = build_env(max_length_cutoff_recoveries=1)
+    episode = _start(env, "pm-001")
+    step = env.step([episode], ["The January hold argues"], [{"finish_reason": "length"}])[0]
+    assert not step.done
+    nudge = step.trajectory.messages[-1]
+    assert nudge.role == "user"
+    assert "final answer" in nudge.content
 
 
 def test_held_out_questions_are_refused_at_construction(tmp_path, questions):

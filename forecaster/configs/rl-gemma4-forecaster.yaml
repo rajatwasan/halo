@@ -39,7 +39,7 @@ environment_kwargs:
   k: 8                         # docs a search returns
   format_reward: 0.1           # paid to an episode whose final answer carries a parseable <probability> tag
   tool_success_reward: 0.0     # a search is worth only what it adds to the forecast
-  tool_error_penalty: 0.02     # per call that fails: a read of a url no search returned, a malformed call
+  tool_error_penalty: 0.02     # per call that fails: a read of a url outside the question's corpus, a malformed call
   max_tool_calls_per_turn: 2   # bounds an episode's context: at most 10 reads of 12,000 characters before the answer
   max_length_cutoff_recoveries: 1
 

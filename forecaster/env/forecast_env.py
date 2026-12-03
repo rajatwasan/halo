@@ -37,6 +37,11 @@ class ForecastEnv(NativeToolUseEnvironment):
     # Unpaid, so a search is worth only what it adds to the forecast.
     DEFAULT_TOOL_SUCCESS_REWARD = 0.0
     SHAPING_COMPONENTS = ("format",)
+    # Halo's text asks only for a tool call, which a cut-off closing forecast cannot follow.
+    LENGTH_CUTOFF_NUDGE = (
+        "Your previous turn was cut off before you made a tool call or gave your answer, so nothing was recorded. "
+        "Make your tool call now, or give your final answer."
+    )
 
     def __init__(
         self,
@@ -114,8 +119,9 @@ class ForecastEnv(NativeToolUseEnvironment):
         try:
             return read(self._episode_index(), url)
         except ToolError as e:
-            # A refusal, not a broken tool: priced as a tool error, and the turn that invented the url is never
-            # reinforced.
+            # A refusal, not a broken tool: priced as a tool error and returned to any read budget, and the turn that
+            # invented the url is never reinforced.
+            self._uncount_tool_call(self.active_trajectory(), "read")
             raise ToolCallRefused(str(e)) from None
 
     def _episode_index(self) -> CorpusIndex:
@@ -140,6 +146,11 @@ class ForecastEnv(NativeToolUseEnvironment):
         trajectory = super()._reset_single(render_question(question), context)
         trajectory.info[_QUESTION_ID_KEY] = question.id
         return trajectory
+
+    def _final_answer(self, trajectory: Trajectory) -> str | None:
+        """Only a closing turn that states a probability is an answer, so an external scorer credits no other text."""
+        answer = super()._final_answer(trajectory)
+        return answer if parse_probability(answer) is not None else None
 
     def _grade_episode(self, trajectory: Trajectory, context: dict[str, Any] | None = None) -> EpisodeGrade:
         outcome = self._questions[trajectory.info[_QUESTION_ID_KEY]].outcome
