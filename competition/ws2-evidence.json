@@ -1,0 +1,144 @@
+{
+  "workstream": "WS2",
+  "branch": "ws/ws2",
+  "base_commit": "93b34af07d9a27d214193c323a89dff68c003d1c",
+  "implementation_commit": "3e3a707f7362f36f6101c99b21bf1c88133ff06b",
+  "status": "blocked; production Done when criteria unmet",
+  "validation": {
+    "python": "3.12.14",
+    "tests_passed": 101,
+    "command": "PYTHONPATH=/tmp/ws2-tools:. python3 -m pytest forecaster/tests -q",
+    "ruff_check": "passed",
+    "ruff_format_check": "passed",
+    "test_first": "Missing modules failed before implementations; HTML-update, nested-credit, request-size, and exact-budget regressions failed before fixes",
+    "http_integration": "Mocked HTTP runs actual query client, Firecrawl adapter, auditor, builder, and JSONL writer; five synthetic verdicts include one dropped document"
+  },
+  "network_checks": {
+    "api.firecrawl.dev": "CONNECT tunnel failed, proxy HTTP 403",
+    "api.gdeltproject.org": "CONNECT tunnel failed, proxy HTTP 403",
+    "api.tokenfactory.us-north1.nebius.com": "CONNECT tunnel failed, proxy HTTP 403"
+  },
+  "blocked_fixture_smoke": {
+    "production_data": false,
+    "run_order": [
+      "test/firecrawl",
+      "val/firecrawl",
+      "train/gdelt"
+    ],
+    "reports": {
+      "test": {
+        "status": "error",
+        "n_questions": 2,
+        "n_completed": 0,
+        "n_docs": 0,
+        "docs_per_question": {
+          "pm-003": 0,
+          "mf-004": 0
+        },
+        "mean_docs_per_question": 0.0,
+        "n_empty": 2,
+        "empty_corpus_pct": 100.0,
+        "credits_used": 0,
+        "audited_docs": 0,
+        "audit_dropped": 0,
+        "audited_examples": [],
+        "splits": {
+          "test": {
+            "n_questions": 2,
+            "n_docs": 0,
+            "n_empty": 2,
+            "empty_corpus_pct": 100.0
+          }
+        },
+        "errors": [
+          {
+            "question_id": "pm-003",
+            "error_type": "QueryError"
+          }
+        ]
+      },
+      "val": {
+        "status": "error",
+        "n_questions": 2,
+        "n_completed": 0,
+        "n_docs": 0,
+        "docs_per_question": {
+          "ks-002": 0,
+          "mc-005": 0
+        },
+        "mean_docs_per_question": 0.0,
+        "n_empty": 2,
+        "empty_corpus_pct": 100.0,
+        "credits_used": 0,
+        "audited_docs": 0,
+        "audit_dropped": 0,
+        "audited_examples": [],
+        "splits": {
+          "val": {
+            "n_questions": 2,
+            "n_docs": 0,
+            "n_empty": 2,
+            "empty_corpus_pct": 100.0
+          }
+        },
+        "errors": [
+          {
+            "question_id": "ks-002",
+            "error_type": "QueryError"
+          }
+        ]
+      },
+      "train": {
+        "status": "error",
+        "n_questions": 1,
+        "n_completed": 0,
+        "n_docs": 0,
+        "docs_per_question": {
+          "pm-001": 0
+        },
+        "mean_docs_per_question": 0.0,
+        "n_empty": 1,
+        "empty_corpus_pct": 100.0,
+        "credits_used": 0,
+        "audited_docs": 0,
+        "audit_dropped": 0,
+        "audited_examples": [],
+        "splits": {
+          "train": {
+            "n_questions": 1,
+            "n_docs": 0,
+            "n_empty": 1,
+            "empty_corpus_pct": 100.0
+          }
+        },
+        "errors": [
+          {
+            "question_id": "pm-001",
+            "error_type": "QueryError"
+          }
+        ]
+      }
+    }
+  },
+  "production": {
+    "n_questions": null,
+    "n_docs": null,
+    "empty_corpus_pct": null,
+    "audited_examples": [],
+    "done_when_met": false
+  },
+  "firecrawl_credits_reserved": 0,
+  "uploads_performed": false,
+  "owner_actions": [
+    "Provide nonempty real WS1 train/val/test Question JSONL files; upstream WS1 evidence currently reports zero real questions.",
+    "Permit api.firecrawl.dev, api.gdeltproject.org, api.tokenfactory.us-north1.nebius.com and discovered GDELT publisher domains in the published and running Cloud network policy.",
+    "Register competition/ws2-signing.pub as a GitHub SSH signing key if the repository requires GitHub Verified badges. Commits are locally SSH-signed.",
+    "After production runs pass coverage and budget checks, perform HF uploads privately; this task performs no uploads or publication."
+  ],
+  "remaining": [
+    "Build real test and val corpora with cumulative Firecrawl spend <=6000",
+    "Build real GDELT train corpus and confirm historical coverage",
+    "Verify fewer than5% empty corpora",
+    "Record five real audited examples and provider usage"
+  ]
+}
