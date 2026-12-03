@@ -1,0 +1,14 @@
+{
+  "fixture_kind": "synthetic API shape; live recording blocked by network policy",
+  "market": {
+    "ticker": "KXEXAMPLE-26JUN01-YES", "event_ticker": "KXEXAMPLE-26JUN01", "market_type": "binary",
+    "title": "Will the example referendum pass?", "rules_primary": "Resolves Yes if the referendum passes.",
+    "rules_secondary": "Official count determines the result.", "open_time": "2026-01-01T00:00:00Z",
+    "close_time": "2026-06-01T00:00:00Z", "settlement_ts": 1780401600,
+    "status": "settled", "result": "yes", "volume": 25000, "category": "politics"
+  },
+  "candlesticks": {"candlesticks": [
+    {"end_period_ts": 1767312000, "price": {"close": 31}},
+    {"end_period_ts": 1780358400, "price": {"close": 100}}
+  ]}
+}

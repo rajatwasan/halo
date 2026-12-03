@@ -1,0 +1,12 @@
+{
+  "fixture_kind": "synthetic API shape; live recording blocked by network policy",
+  "market": {
+    "id": "pm-1", "question": "Will the example referendum pass?", "slug": "example-referendum",
+    "description": "Resolves Yes if the referendum passes.", "outcomes": "[\"Yes\", \"No\"]",
+    "outcomePrices": "[\"1\", \"0\"]", "clobTokenIds": "[\"yes-token\", \"no-token\"]",
+    "startDate": "2026-01-01T00:00:00Z", "endDate": "2026-06-01T00:00:00Z",
+    "closedTime": "2026-06-02T12:00:00Z", "closed": true, "umaResolutionStatus": "resolved",
+    "volumeNum": 50000, "category": "politics"
+  },
+  "history": {"history": [{"t": 1767225600, "p": 0.31}, {"t": 1780358400, "p": 1.0}]}
+}
