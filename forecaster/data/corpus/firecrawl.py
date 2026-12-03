@@ -117,8 +117,17 @@ class FirecrawlProvider:
             raise RuntimeError(f"Firecrawl {operation} returned invalid JSON") from None
         if not isinstance(result, dict) or result.get("success") is not True:
             raise RuntimeError(f"Firecrawl {operation} reported failure")
-        reported = result.get("creditsUsed")
-        if isinstance(reported, (int, float)) and math.isfinite(reported) and reported > reserved:
+        charges = [result.get("creditsUsed")]
+        data = result.get("data")
+        if isinstance(data, dict):
+            charges.append(data.get("creditsUsed"))
+            metadata = data.get("metadata")
+            if isinstance(metadata, dict):
+                charges.append(metadata.get("creditsUsed"))
+        reported = max(
+            (cost for cost in charges if isinstance(cost, (int, float)) and math.isfinite(cost)), default=reserved
+        )
+        if reported > reserved:
             self.credits_used += math.ceil(reported) - reserved
             self.budget_exhausted = self.credits_used >= self.credit_cap
             if self.credits_used > self.credit_cap:
