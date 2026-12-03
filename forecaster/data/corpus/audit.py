@@ -3,10 +3,13 @@
 import hashlib
 import json
 import os
+import re
 
 import requests
 
 from forecaster.schema import Doc, Question
+
+_FENCE = re.compile(r"\A\s*```(?:json)?\s*\n(.*?)\n\s*```\s*\Z", re.DOTALL | re.IGNORECASE)
 
 
 class QueryError(RuntimeError):
@@ -26,10 +29,16 @@ def _question_payload(question: Question) -> dict:
     }
 
 
+def _unfenced(content: str) -> str:
+    """The reply without one surrounding Markdown code fence, which chat models often add around JSON."""
+    match = _FENCE.match(content) if isinstance(content, str) else None
+    return match.group(1) if match else content
+
+
 def _parse_verdicts(content: str, docs: list[Doc]) -> dict[str, dict]:
     expected = {doc.doc_id for doc in docs}
     try:
-        items = json.loads(content)
+        items = json.loads(_unfenced(content))
     except (ValueError, TypeError):
         raise AuditError("Leakage audit returned invalid JSON; no documents from this batch are approved.") from None
     if not isinstance(items, list) or len(items) != len(docs):
@@ -158,7 +167,7 @@ class QueryClient:
             {"role": "user", "content": json.dumps({"question": _question_payload(question), "count": count})},
         ]
         try:
-            queries = json.loads(self.complete(messages))
+            queries = json.loads(_unfenced(self.complete(messages)))
         except (ValueError, TypeError):
             raise QueryError("Query generation returned invalid JSON.") from None
         if (

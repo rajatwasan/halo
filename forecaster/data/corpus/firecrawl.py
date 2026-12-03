@@ -1,8 +1,10 @@
 """Date-bounded Firecrawl search and scrape with a per-run credit ceiling."""
 
 import hashlib
+import logging
 import math
 import os
+import time
 from collections.abc import Iterator
 from datetime import timedelta
 
@@ -11,9 +13,32 @@ import requests
 from forecaster.data.corpus.dates import parse_published
 from forecaster.schema import Doc, Question
 
+logger = logging.getLogger(__name__)
+
+RATE_LIMIT_ATTEMPTS = 4
+RATE_LIMIT_MAX_WAIT = 120.0
+# Statuses that condemn the account or request shape, not the page: they stop the build.
+ACCOUNT_STATUS = frozenset({400, 401, 402, 429})
+
+
+def _retry_after(response) -> float:
+    """Seconds Firecrawl asks a rate-limited client to wait, from its JSON body or Retry-After header."""
+    try:
+        wait = float(response.json().get("retry_after_seconds"))
+    except (ValueError, TypeError, AttributeError):
+        try:
+            wait = float(response.headers.get("retry-after"))
+        except (ValueError, TypeError, AttributeError):
+            wait = 60.0
+    return min(max(wait, 1.0), RATE_LIMIT_MAX_WAIT)
+
 
 class CreditBudgetExceeded(RuntimeError):
     """The next Firecrawl request cannot fit within the remaining credits."""
+
+
+class PageUnavailable(RuntimeError):
+    """Firecrawl could not scrape one page (blocked site, missing page, upstream failure); the corpus skips it."""
 
 
 class FirecrawlProvider:
@@ -25,6 +50,7 @@ class FirecrawlProvider:
         self.credit_cap = credit_cap
         self.credits_used = 0
         self.budget_exhausted = False
+        self.pages_unavailable = 0
         self.session = session if session is not None else requests.Session()
         self._headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
@@ -60,11 +86,16 @@ class FirecrawlProvider:
                 if not isinstance(url, str) or not url.startswith(("https://", "http://")) or url in seen:
                     continue
                 seen.add(url)
-                scraped = self._request(
-                    "scrape",
-                    {"url": url, "formats": ["markdown", "rawHtml"], "onlyMainContent": True, "proxy": "basic"},
-                    reserved=1,
-                ).get("data", {})
+                try:
+                    scraped = self._request(
+                        "scrape",
+                        {"url": url, "formats": ["markdown", "rawHtml"], "onlyMainContent": True, "proxy": "basic"},
+                        reserved=1,
+                    ).get("data", {})
+                except PageUnavailable as e:
+                    self.pages_unavailable += 1
+                    logger.warning("Skipping %s: %s (%d pages skipped so far)", url, e, self.pages_unavailable)
+                    continue
                 if not isinstance(scraped, dict):
                     raise RuntimeError("Firecrawl scrape returned an invalid document")
                 metadata = scraped.get("metadata", {})
@@ -100,15 +131,22 @@ class FirecrawlProvider:
         # Reserve before sending: even a timed-out request may have been billed.
         self.credits_used += reserved
         self.budget_exhausted = self.credits_used >= self.credit_cap
-        try:
-            response = self.session.post(
-                f"https://api.firecrawl.dev/v2/{operation}",
-                headers=self._headers,
-                json=payload,
-                timeout=60,
-            )
-        except requests.RequestException:
-            raise RuntimeError(f"Firecrawl {operation} request failed; reserved credits retained") from None
+        # A rate-limited request is refused unbilled, so it is retried under the one reservation.
+        for attempt in range(RATE_LIMIT_ATTEMPTS):
+            try:
+                response = self.session.post(
+                    f"https://api.firecrawl.dev/v2/{operation}",
+                    headers=self._headers,
+                    json=payload,
+                    timeout=60,
+                )
+            except requests.RequestException:
+                raise RuntimeError(f"Firecrawl {operation} request failed; reserved credits retained") from None
+            if response.status_code != 429 or attempt == RATE_LIMIT_ATTEMPTS - 1:
+                break
+            time.sleep(_retry_after(response))
+        if operation == "scrape" and response.status_code >= 400 and response.status_code not in ACCOUNT_STATUS:
+            raise PageUnavailable(f"Firecrawl scrape returned HTTP {response.status_code}")
         if not 200 <= response.status_code < 300:
             raise RuntimeError(f"Firecrawl {operation} returned HTTP {response.status_code}")
         try:

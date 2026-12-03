@@ -190,3 +190,23 @@ def test_audit_oversized_document_rejected_before_any_endpoint_call(question):
 def test_audit_batch_character_budget_must_be_positive_integer(limit):
     with pytest.raises(ValueError, match="max_batch_chars"):
         Auditor(Mock(), max_batch_chars=limit)
+
+
+@pytest.mark.parametrize("fence", ["```json\n{}\n```", "```\n{}\n```", "  ```JSON\n{}\n```  "])
+def test_audit_accepts_a_fenced_json_reply(question, fence):
+    client = Mock()
+    client.complete.return_value = fence.replace("{}", verdicts(("safe", False, "pre-cutoff polling")))
+    assert [d.doc_id for d in Auditor(client).filter(question, [doc()])] == ["safe"]
+
+
+def test_audit_still_rejects_prose_around_json(question):
+    client = Mock()
+    client.complete.return_value = "Here you go:\n" + verdicts(("safe", False, "pre-cutoff polling"))
+    with pytest.raises(AuditError):
+        Auditor(client).filter(question, [doc()])
+
+
+def test_generate_queries_accepts_a_fenced_json_reply(question):
+    client = QueryClient("https://llm.example/v1", "secret", "cheap")
+    client.complete = Mock(return_value='```json\n["election polling", "candidate campaign"]\n```')
+    assert client.generate_queries(question, 2) == ["election polling", "candidate campaign"]
