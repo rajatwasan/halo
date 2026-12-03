@@ -44,13 +44,21 @@ def _question(post: dict, resolved: bool) -> Question | None:
         if timestamp is not None and isinstance(centers, list) and len(centers) == 1:
             history.append((timestamp, centers[0]))
     closed = parse_datetime(question.get("actual_close_time") or question.get("scheduled_close_time"))
-    resolution = parse_datetime(question.get("actual_resolve_time") if resolved else question.get("scheduled_resolve_time"))
+    resolution = parse_datetime(
+        question.get("actual_resolve_time") if resolved else question.get("scheduled_resolve_time")
+    )
     if closed is None or resolution is None:
         return None
+    if not resolved:
+        opened = parse_datetime(question.get("open_time"))
+        if opened is None or not opened <= datetime.now(UTC) < closed or question.get("actual_resolve_time"):
+            return None
     categories = post.get("projects", {}).get("category") or []
     category = categories[0].get("slug", "other") if categories and isinstance(categories[0], dict) else "other"
     criteria = "\n\n".join(
-        value for field in ("description", "resolution_criteria", "fine_print") if isinstance(value := question.get(field), str)
+        value
+        for field in ("description", "resolution_criteria", "fine_print")
+        if isinstance(value := question.get(field), str)
     )
     return build_question(
         source="metaculus",
@@ -72,6 +80,7 @@ def _fetch(resolved: bool, since: date | None, until: date) -> list[Question]:
     rows = []
     offset = 0
     seen = set()
+    pages = set()
     while True:
         page = get_json(
             API,
@@ -88,13 +97,19 @@ def _fetch(resolved: bool, since: date | None, until: date) -> list[Question]:
         )
         if not isinstance(page, dict) or not isinstance(page.get("results"), list):
             raise ValueError("Metaculus posts response must contain a results list")
+        signature = tuple(str(post.get("id")) for post in page["results"])
+        if signature in pages:
+            raise ValueError("Metaculus posts pagination did not advance")
+        pages.add(signature)
         for post in page["results"]:
             identifier = post.get("id")
             if identifier in seen or not _is_binary(post, resolved):
                 continue
             seen.add(identifier)
             question = post["question"]
-            timestamp = parse_datetime(question.get("actual_resolve_time") if resolved else question.get("scheduled_resolve_time"))
+            timestamp = parse_datetime(
+                question.get("actual_resolve_time") if resolved else question.get("scheduled_resolve_time")
+            )
             if timestamp is None or timestamp.date() > until or (since and timestamp.date() < since):
                 continue
             if not question.get("aggregations"):

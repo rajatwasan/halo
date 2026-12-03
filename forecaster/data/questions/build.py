@@ -8,7 +8,7 @@ import os
 import random
 from collections import Counter, defaultdict
 from dataclasses import asdict, replace
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from forecaster.data.questions import kalshi, manifold, metaculus, polymarket
@@ -49,12 +49,14 @@ def cap_categories(questions: list[Question], limit: int | None = None, seed: in
         size = feasible
     rng = random.Random(seed)
     selected = []
+    counts = Counter()
     for category in sorted(buckets):
         rng.shuffle(buckets[category])
     while len(selected) < size:
         for category in sorted(buckets):
-            if buckets[category] and sum(q.category == category for q in selected) < size // 4:
+            if buckets[category] and counts[category] < size // 4:
                 selected.append(buckets[category].pop())
+                counts[category] += 1
                 if len(selected) == size:
                     break
     return sorted(selected, key=lambda q: q.id)
@@ -67,13 +69,15 @@ def prepare_questions(
     min_forecasters: int = 20,
     category_cap: bool = True,
     limits: dict[str, int] | None = None,
+    as_of: date | None = None,
 ) -> list[Question]:
     """Filter prices/activity, keep one event representative, then cap each split."""
+    as_of = as_of or datetime.now(UTC).date()
     eligible = []
     for q in questions:
         split = split_for_date(q.resolve_date)
         threshold = min_forecasters if q.source == "metaculus" else min_volume
-        if split is None or (split == "fresh") != (q.outcome is None):
+        if q.forecast_date > as_of or split is None or (split == "fresh") != (q.outcome is None):
             continue
         if q.outcome not in (None, 0, 1) or not q.open_date < q.forecast_date < q.close_date <= q.resolve_date:
             continue
@@ -127,10 +131,12 @@ def main(
     min_volume: float = 100,
     min_forecasters: int = 20,
     limits: dict[str, int] | None = None,
+    as_of: date | None = None,
 ) -> None:
     """Write all four splits plus audit evidence; raise if any source was unavailable."""
     if since > until:
         raise ValueError("since must be on or before until")
+    as_of = as_of or datetime.now(UTC).date()
     output = Path(out_dir)
     output.mkdir(parents=True, exist_ok=True)
     fetched, failures = [], []
@@ -154,6 +160,8 @@ def main(
         "since": since.isoformat(),
         "until": until.isoformat(),
         "seed": 1234,
+        "as_of": as_of.isoformat(),
+        "captured_at": datetime.now(UTC).isoformat(),
         "min_volume": min_volume,
         "min_forecasters": min_forecasters,
         "limits": limits,
@@ -187,6 +195,7 @@ def cli() -> None:
     parser.add_argument("--out", required=True)
     parser.add_argument("--since", type=date.fromisoformat, required=True)
     parser.add_argument("--until", type=date.fromisoformat, required=True)
+    parser.add_argument("--as-of", type=date.fromisoformat, help="Reject sampled forecast dates after this UTC day")
     parser.add_argument("--push", action="store_true", help="Upload to an existing or new private HF dataset")
     parser.add_argument("--cache", help="Cache public API responses for reproducible reruns")
     parser.add_argument("--min-volume", type=float, default=100)
@@ -203,6 +212,7 @@ def cli() -> None:
         args.since,
         args.until,
         push=args.push,
+        as_of=args.as_of,
         min_volume=args.min_volume,
         min_forecasters=args.min_forecasters,
         limits={"train": args.max_train, "val": args.max_val, "test": args.max_test},

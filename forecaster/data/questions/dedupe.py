@@ -2,7 +2,7 @@
 
 import hashlib
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import replace
 
 from forecaster.schema import Question
@@ -13,7 +13,7 @@ def assign_groups(questions: list[Question]) -> list[Question]:
     ordered = sorted(questions, key=lambda q: (q.close_date, q.id))
     parents = list(range(len(ordered)))
     tokens = [set(re.findall(r"[a-z0-9]+", q.title.lower())) for q in ordered]
-    postings = defaultdict(list)
+    postings = defaultdict(deque)
 
     def root(index):
         while parents[index] != index:
@@ -22,12 +22,12 @@ def assign_groups(questions: list[Question]) -> list[Question]:
         return index
 
     for index, question in enumerate(ordered):
-        candidates = {
-            previous
-            for token in tokens[index]
-            for previous in postings[token]
-            if (question.close_date - ordered[previous].close_date).days <= 14
-        }
+        candidates = set()
+        for token in tokens[index]:
+            posting = postings[token]
+            while posting and (question.close_date - ordered[posting[0]].close_date).days > 14:
+                posting.popleft()
+            candidates.update(posting)
         for previous in candidates:
             union = tokens[index] | tokens[previous]
             if union and len(tokens[index] & tokens[previous]) / len(union) >= 0.6:

@@ -1,13 +1,16 @@
 """Sampling, filtering and split invariants for the question dataset."""
 
+import json
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from forecaster.data.questions import build
 from forecaster.data.questions.build import cap_categories, prepare_questions, split_for_date
 from forecaster.data.questions.dedupe import assign_groups
 from forecaster.data.questions.records import build_question, parse_datetime, probability_before, sample_forecast_date
+from forecaster.schema import read_jsonl
 
 
 def test_forecast_date_in_20_80_window_and_seeded():
@@ -70,7 +73,7 @@ def test_dedupe_group_single_split(questions):
         id="polymarket:a",
         source="polymarket",
         title="Will Alice win the 2026 mayor election?",
-        close_date=date(2026, 9, 1),
+        close_date=date(2026, 8, 30),
         resolve_date=date(2026, 8, 31),
         category="politics",
     )
@@ -134,3 +137,76 @@ def test_build_question_rejects_resolution_before_close():
         )
         is None
     )
+
+
+def test_future_fresh_snapshot_dropped(questions):
+    q = replace(
+        questions[0],
+        source="manifold",
+        open_date=date(2026, 12, 1),
+        close_date=date(2026, 12, 17),
+        resolve_date=date(2026, 12, 17),
+        forecast_date=date(2026, 12, 10),
+        outcome=None,
+    )
+    assert prepare_questions([q], min_volume=0, category_cap=False, as_of=date(2026, 12, 2)) == []
+
+
+def test_builder_writes_all_splits_and_samples(questions, monkeypatch, tmp_path):
+
+    rows = []
+    for index, (split, resolved) in enumerate(
+        [
+            ("train", date(2026, 8, 31)),
+            ("val", date(2026, 9, 1)),
+            ("test", date(2026, 10, 1)),
+            ("fresh", date(2026, 12, 10)),
+        ]
+    ):
+        for category in ["politics", "economy", "science", "sports"]:
+            identifier = f"unique{index}{category}"
+            rows.append(
+                replace(
+                    questions[0],
+                    id=identifier,
+                    title=identifier,
+                    source="polymarket",
+                    category=category,
+                    close_date=resolved,
+                    resolve_date=resolved,
+                    outcome=None if split == "fresh" else 1,
+                    volume=1000,
+                )
+            )
+    for adapter in [build.polymarket, build.kalshi, build.manifold, build.metaculus]:
+        monkeypatch.setattr(adapter, "fetch_resolved", lambda *args: [])
+        monkeypatch.setattr(adapter, "fetch_open", lambda *args: [])
+    monkeypatch.setattr(build.polymarket, "fetch_resolved", lambda *args: [q for q in rows if q.outcome is not None])
+    monkeypatch.setattr(build.polymarket, "fetch_open", lambda *args: [q for q in rows if q.outcome is None])
+    build.main(str(tmp_path), date(2025, 6, 1), date(2026, 12, 17), as_of=date(2026, 12, 2))
+    for split in ["train", "val", "test", "fresh"]:
+        written = read_jsonl(tmp_path / f"{split}.jsonl", type(questions[0]))
+        assert len(written) == 4
+        assert {q.split for q in written} == {split}
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["status"] == "complete"
+    assert all(len(samples) == 4 for samples in report["samples"].values())
+    assert report["as_of"] == "2026-12-02"
+
+
+def test_builder_records_source_failure_and_does_not_upload(monkeypatch, tmp_path):
+
+    for adapter in [build.polymarket, build.kalshi, build.manifold, build.metaculus]:
+        monkeypatch.setattr(adapter, "fetch_resolved", lambda *args: [])
+        monkeypatch.setattr(adapter, "fetch_open", lambda *args: [])
+
+    def unavailable(*args):
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(build.kalshi, "fetch_resolved", unavailable)
+    monkeypatch.setattr(build, "push_private", lambda *args: pytest.fail("Partial dataset uploaded"))
+    with pytest.raises(RuntimeError, match="incomplete"):
+        build.main(str(tmp_path), date(2025, 6, 1), date(2026, 12, 17), push=True)
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["failures"] == [{"source": "kalshi", "mode": "resolved", "error_type": "OSError"}]
+    assert report["status"] == "incomplete"

@@ -17,6 +17,7 @@ PAGE_SIZE = 1000
 def _is_binary(market: dict, resolved: bool) -> bool:
     return (
         market.get("outcomeType") == "BINARY"
+        and market.get("token", "MANA") == "MANA"
         and market.get("isResolved") is resolved
         and (not resolved or market.get("resolution") in ("YES", "NO"))
     )
@@ -56,6 +57,8 @@ def _question(market: dict, resolved: bool) -> Question | None:
     if opened is None or closed is None or resolution is None:
         return None
     closed = min(closed, resolution)
+    if not resolved and not opened <= datetime.now(UTC) < closed:
+        return None
     try:
         cutoff = sample_forecast_date(opened.date(), closed.date(), f"manifold:{market['id']}")
     except (KeyError, ValueError):
@@ -100,6 +103,7 @@ def _fetch(resolved: bool, since: date | None, until: date) -> list[Question]:
             {
                 "filter": "resolved" if resolved else "open",
                 "contractType": "BINARY",
+                "token": "MANA",
                 "sort": "newest",
                 "limit": PAGE_SIZE,
                 "offset": 0,

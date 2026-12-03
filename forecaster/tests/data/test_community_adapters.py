@@ -161,7 +161,9 @@ def test_community_open_markets_have_no_outcome(monkeypatch, source):
         post["question"]["scheduled_close_time"] = "2026-12-17T00:00:00Z"
         post["question"]["scheduled_resolve_time"] = "2026-12-17T00:00:00Z"
         post["question"]["actual_resolve_time"] = None
-        post["question"]["aggregations"]["recency_weighted"]["history"] = [{"start_time": 1785628800, "centers": [0.4]}]
+        post["question"]["aggregations"]["recency_weighted"]["history"] = [
+            {"start_time": 1785628800, "centers": [0.4]}
+        ]
 
         def get_json(url, params=None):
             return {"results": [post], "next": None} if url.endswith("/posts/") else post
@@ -170,3 +172,33 @@ def test_community_open_markets_have_no_outcome(monkeypatch, source):
     rows = source.fetch_open(date(2026, 12, 17))
     assert len(rows) == 1 and rows[0].outcome is None
     assert rows[0].resolve_date == date(2026, 12, 17)
+
+
+def test_manifold_cash_market_excluded(monkeypatch):
+    market = load_fixture("manifold")["market"]
+    market["token"] = "CASH"
+    monkeypatch.setattr(manifold, "get_json", lambda url, params=None: [market])
+    assert manifold.fetch_resolved(date(2025, 6, 1), date(2025, 8, 1)) == []
+
+
+def test_metaculus_repeated_page_fails_instead_of_looping(monkeypatch):
+    post = load_fixture("metaculus")["post"]
+    calls = []
+
+    def get_json(url, params=None):
+        calls.append(url)
+        if len(calls) > 3:
+            raise RuntimeError("pagination loop")
+        return {"results": [post], "next": "https://www.metaculus.com/api/posts/?offset=100"}
+
+    monkeypatch.setattr(metaculus, "get_json", get_json)
+    with pytest.raises(ValueError, match="pagination did not advance"):
+        metaculus.fetch_resolved(date(2025, 6, 1), date(2025, 8, 1))
+
+
+def test_metaculus_closed_unresolved_not_fresh(monkeypatch):
+    post = load_fixture("metaculus")["post"]
+    post["question"]["resolution"] = None
+    post["question"]["scheduled_resolve_time"] = "2026-12-17T00:00:00Z"
+    monkeypatch.setattr(metaculus, "get_json", lambda url, params=None: {"results": [post], "next": None})
+    assert metaculus.fetch_open(date(2026, 12, 17)) == []
