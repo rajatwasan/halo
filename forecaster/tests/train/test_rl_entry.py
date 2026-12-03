@@ -16,6 +16,7 @@ from halo.configs.grpo_environmental import AsyncRolloutConfig, EnvironmentalGRP
 from halo.configs.parallelism_arguments import ParallelismArguments
 from halo.configs.parser import HaloArgumentParser
 from halo.configs.script_arguments import ModelArguments
+from halo.data.sources.loading import load_datasets
 from halo.environments import registry
 from halo.environments.registry import build_environment, resolve_environment
 from halo.rewards.terms import WhiteCircleTerm
@@ -35,7 +36,8 @@ def isolated_registry():
 def parsed_config(tmp_path):
     """The recipe as Halo's own parser reads it, which refuses any key no config class declares."""
     values = yaml.safe_load(CONFIG.read_text())
-    values["output_dir"] = str(tmp_path / "out")
+    # The parse runs on a host without a GPU, where TrainingArguments refuses the bf16 default.
+    values.update(output_dir=str(tmp_path / "out"), use_cpu=True)
     path = tmp_path / "rl.yaml"
     path.write_text(yaml.safe_dump(values))
     parser = HaloArgumentParser(
@@ -90,6 +92,9 @@ def test_recipe_builds_the_registered_environment(parsed_config, fixture_paths, 
     assert env.max_turns == 6
     assert env.tool_error_penalty == 0.02
     assert [term.source for term in env.reward_terms] == ["environment", "whitecircle"]
+    # The run samples without a reasoning block, which the stock script holds the environment to before any load.
+    assert not parsed_config[2].rollout_thinking
+    env.reject_settings_without_thinking()
 
 
 def test_registered_factory_reaches_a_ray_actor(fixture_paths, isolated_registry):
@@ -97,3 +102,17 @@ def test_registered_factory_reaches_a_ray_actor(fixture_paths, isolated_registry
     shipped = pickle.loads(pickle.dumps(resolve_environment(ENVIRONMENT_TYPE)))
     env = build_environment(shipped, fixture_paths)
     assert isinstance(env, ForecastEnv)
+
+
+def test_recipe_dataset_columns_exist_in_a_questions_file(parsed_config, fixture_paths):
+    args = parsed_config[0]
+    ds = load_datasets(
+        [fixture_paths["questions_path"]],
+        None,
+        None,
+        conversation_field=args.prompt_field,
+        conversation_knob="prompt_field",
+    )
+    row = ds["train"][0]
+    assert isinstance(row[args.prompt_field], str)
+    assert [row[field] for field in args.context_fields] == ["pm-001"]

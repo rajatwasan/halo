@@ -1,0 +1,137 @@
+# Environmental GRPO: the SFT forecaster on the forecasting environment (forecaster/env/forecast_env.py), LoRA
+# (r=64, attention projections), 1 trainer GPU + 1 vLLM GPU, KL-free with the IS bands as the trust region.
+# Adapted from examples/grpo/environmental/gemma4/vllm/gemma4-26b-a4b-code-contests-lora-ep1.yaml.
+#
+# Serve the same checkpoint on the second GPU from the halo:vllm-0.32.0 image:
+#   --moe-backend triton --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4
+#   --chat-template /jinja-templates/gemma4/gemma4-reasoning-effort.jinja --weight-transfer-config '{"backend":"nccl"}'
+#   --return-tokens-as-token-ids --logprobs-mode processed_logprobs --enable-prefix-caching --max-model-len 65536
+# Launch from the repository root (the stock script does not know environment_type: forecast, the wrapper registers it):
+#   CUDA_VISIBLE_DEVICES=0 DIST_NCCL_TIMEOUT_MINUTES=60 torchrun --nproc_per_node=1 -m forecaster.train.rl_entry <this config>
+# A Ray actor imports forecaster.env.forecast_env, so the repository root must be on PYTHONPATH on every node.
+
+# --- Model ---
+model_name_or_path: HF_USER/gemma4-forecaster-sft  # placeholder: the HF path of the SFT model, merged into full weights (scripts/after_training/merge_peft_adapters.py)
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja  # the server runs the same file
+force_chat_template: true
+attn_implementation: sdpa  # the only backend for Gemma 4's global_head_dim=512
+
+# --- Parallelism (1 train GPU) ---
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+# --- LoRA (attention projections; the towers' same-named projections cannot be adapted and are excluded) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Environment ---
+environment_type: forecast
+max_turns: 6
+environment_kwargs:
+  questions_path: data/questions/train.jsonl  # Question JSONL of the train split; test and fresh questions are refused
+  corpus_path: data/corpus/train.jsonl        # Doc JSONL for the same questions
+  k: 8                         # docs a search returns
+  format_reward: 0.1           # paid to an episode whose final answer carries a parseable <probability> tag
+  tool_success_reward: 0.0     # a search is worth only what it adds to the forecast
+  tool_error_penalty: 0.02     # per call that fails: a read of a url no search returned, a malformed call
+  max_tool_calls_per_turn: 2   # bounds an episode's context: at most 10 reads of 12,000 characters before the answer
+  max_length_cutoff_recoveries: 1
+
+# --- Rewards ---
+# objective = 1 - (p - outcome)^2 for a parsed final probability, 0 for a missing or malformed one.
+rewards:
+  - source: environment
+  - source: whitecircle
+    name: leakage_guard
+    weight: 0.1
+    view: final                # the final answer in its conversation: one request per episode
+    on_error: neutral          # an outage prices the term 0 and keeps the episode in its group
+    environment_id: WHITECIRCLE_ENVIRONMENT_ID  # placeholder: the White Circle environment holding the leakage policy; the launch probe fails until it is set
+
+# --- Ray Workers ---
+rollout_actor_budget: 8      # retrieval is in-process BM25; each actor indexes only the questions it plays
+max_concurrent_rollouts: 32
+
+# --- vLLM Server ---
+rollout_server_url: "http://localhost:8000"
+rollout_group_port: 51216
+rollout_connection_timeout: 180.0
+request_timeout: 300.0
+max_retries: 1
+episode_timeout: 1500        # six turns plus the White Circle check; below the NCCL watchdog (DIST_NCCL_TIMEOUT_MINUTES)
+
+# --- Rollout Generation ---
+rollout_thinking: false      # the reasoning is written in the visible answer, as the teacher trajectories of the SFT stage write it
+rollout_temperature: 1.0     # on-policy; the IS reference scores at this temperature
+rollout_top_p: 1.0
+rollout_max_tokens: 2048     # per turn: one or two tool calls, or the evidence summary and the answer
+
+# --- Prefetch ---
+enable_prefetch: true        # the next round rolls out while this one trains, one step stale (IS-corrected)
+
+# --- Dataset ---
+# The questions file itself. The environment renders each episode's prompt from the question record the id names,
+# so prompt_field only has to name a text column.
+dataset:
+- data/questions/train.jsonl
+prompt_field: title
+context_fields:
+- id
+
+# --- Sequence Lengths ---
+max_prompt_length: null
+
+# --- GRPO objective: KL-free, bands as the trust region ---
+num_generations: 8
+use_chunked_grpo_logprobs: true # required for Gemma 4 (~262k vocab)
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+isr_geo_band_min: 0.95
+isr_geo_band_max: 1.05
+isr_veto_min: 1.0e-4
+isr_opsm_delta: 0.05
+skip_update_masked_frac: 0.4
+early_stop_on_skipped_updates: true
+scale_rewards_std_floor: 0.05  # reward units: eight forecasts of one question often land within a few Brier points
+scale_rewards: batch
+drop_degenerate_groups: true   # a group whose eight rollouts scored alike carries no gradient
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false  # an episode that spent its turns without answering is a failure worth its negative advantage
+
+# --- Training ---
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 32 # 32 episodes a step: 4 questions x 8 rollouts
+max_steps: 100
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 5
+
+# --- Optimization ---
+moe_balancing: none          # Gemma 4 has no balancing path
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+# --- Output ---
+output_dir: checkpoints/rl-gemma4-forecaster
+save_steps: 10
+save_total_limit: 10         # every checkpoint of the run is scored on val by the eval command before one is picked
+
+# --- Eval ---
+eval_strategy: "no"          # checkpoints are scored on the val split by forecaster/eval/run_eval.py
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+log_completions: true
+save_completions: true       # trajectories to <output_dir>/completions/*.parquet
+report_to: none
