@@ -3,6 +3,7 @@ from datetime import date
 
 import pytest
 
+from forecaster.agent import tools
 from forecaster.agent.loop import run_episode
 from forecaster.agent.prompt import (
     FINAL_TURN_PROMPT,
@@ -45,14 +46,11 @@ def test_loop_executes_search_then_answers(fed):
     assert traj.n_tool_calls == 2
     assert (traj.question_id, traj.model, traj.seed) == ("pm-001", "m", 3)
 
-    search_result, read_result = (json.loads(m["content"]) for m in _tool_messages(traj))
-    assert {d["url"] for d in search_result} == {
-        "https://example.com/fed-holds-january",
-        "https://example.com/fed-day-before",
-    }
-    assert set(search_result[0]) == {"title", "url", "published_date", "snippet"}
-    assert all(d["published_date"] < "2026-03-01" for d in search_result)
-    assert read_result["url"] == "https://example.com/fed-day-before"
+    # Byte-identical to what the RL environment returns for the same calls.
+    search_result, read_result = (m["content"] for m in _tool_messages(traj))
+    assert search_result == tools.search(index, "fed rate cut march")
+    assert read_result == tools.read(index, "https://example.com/fed-day-before")
+    assert "url: https://example.com/fed-holds-january" in search_result
     assert _tool_messages(traj)[1]["tool_call_id"] == "call_1"
 
     first = client.requests[0]
@@ -81,9 +79,9 @@ def test_loop_truncates_snippets_and_read_text(questions):
         ]
     )
     traj = run_episode(client, "m", q, CorpusIndex([long], cutoff=q.forecast_date), seed=0)
-    search_result, read_result = (json.loads(m["content"]) for m in _tool_messages(traj))
-    assert len(search_result[0]["snippet"]) == SNIPPET_CHARS
-    assert len(read_result["text"]) == READ_MAX_CHARS
+    search_result, read_result = (m["content"] for m in _tool_messages(traj))
+    assert f"snippet: {'fed ' * (SNIPPET_CHARS // 4)}"[:-1] in search_result
+    assert read_result.endswith("\n\n" + ("fed " * 10_000)[:READ_MAX_CHARS])
 
 
 def test_loop_handles_empty_search(questions):
@@ -95,7 +93,7 @@ def test_loop_handles_empty_search(questions):
         ]
     )
     traj = run_episode(client, "m", q, CorpusIndex([], cutoff=q.forecast_date), seed=0)
-    assert json.loads(_tool_messages(traj)[0]["content"]) == []
+    assert _tool_messages(traj)[0]["content"] == tools.NO_RESULTS
     assert traj.finish == "answer" and traj.probability == 0.3
 
 
@@ -109,7 +107,9 @@ def test_loop_read_of_dropped_doc_is_tool_error(fed):
         ]
     )
     traj = run_episode(client, "m", q, index, seed=0)
-    assert set(json.loads(_tool_messages(traj)[0]["content"])) == {"error"}
+    assert _tool_messages(traj)[0]["content"] == (
+        "Error: no document at 'https://example.com/fed-on-forecast-date'; read takes a url returned by search"
+    )
 
 
 def test_loop_max_turns_sets_finish(fed):
@@ -155,24 +155,35 @@ def test_loop_default_max_turns(fed):
     assert len(client.requests) == MAX_TURNS
 
 
+# The wording Halo's NativeToolRegistry gives the RL policy for the same malformed calls.
 @pytest.mark.parametrize(
-    "call",
+    ("call", "expected"),
     [
-        tool_call("search", "{not json"),
-        tool_call("search", {"q": "missing the query key"}),
-        tool_call("search", "[1, 2]"),
-        tool_call("read", {"url": 7}),
-        tool_call("browse", {"url": "https://example.com"}),
+        (tool_call("search", "{not json"), "Error: search: missing a required argument: 'query'"),
+        (tool_call("search", {"q": "fed"}), "Error: search: missing a required argument: 'query'"),
+        (tool_call("search", "[1, 2]"), "Error: search: missing a required argument: 'query'"),
+        (tool_call("search", {"query": ["fed"]}), "Error: search: query must be a string, got list"),
+        (tool_call("read", {"url": 7}), "Error: no document at '7'; read takes a url returned by search"),
+        (tool_call("browse", {"url": "x"}), "Error: Unknown tool 'browse'. Available tools: read, search"),
     ],
 )
-def test_loop_malformed_tool_args_returns_tool_error(fed, call):
+def test_loop_malformed_tool_args_returns_tool_error(fed, call, expected):
     q, index = fed
     client = ScriptedClient([turn(tool_calls=[call]), turn("<probability>0.4</probability>")])
     traj = run_episode(client, "m", q, index, seed=0)
     (result,) = _tool_messages(traj)
-    assert set(json.loads(result["content"])) == {"error"}
+    assert result["content"] == expected
     assert result["tool_call_id"] == call.id
     assert traj.finish == "answer" and traj.probability == 0.4
+
+
+def test_loop_repairs_python_literal_arguments_like_halo(fed):
+    q, index = fed
+    client = ScriptedClient(
+        [turn(tool_calls=[tool_call("search", "{'query': 'fed rate',}")]), turn("<probability>0.4</probability>")]
+    )
+    traj = run_episode(client, "m", q, index, seed=0)
+    assert _tool_messages(traj)[0]["content"] == tools.search(index, "fed rate")
 
 
 @pytest.mark.parametrize("content", ["I think 70%", "<probability>1.3</probability>", "", None])
@@ -218,7 +229,7 @@ def test_no_search_ablation_refuses_stray_tool_calls(fed):
         [turn(tool_calls=[tool_call("search", {"query": "fed"})]), turn("<probability>0.25</probability>")]
     )
     traj = run_episode(client, "m", q, None, seed=0, search=False)
-    assert set(json.loads(_tool_messages(traj)[0]["content"])) == {"error"}
+    assert _tool_messages(traj)[0]["content"] == "Error: Unknown tool 'search'. Available tools: none"
     assert traj.probability == 0.25
 
 
