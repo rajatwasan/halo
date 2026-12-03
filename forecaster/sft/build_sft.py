@@ -8,8 +8,11 @@ Writes ``<out>/sft.jsonl`` (``messages`` + ``tools`` rows for ``conversation_fie
 import argparse
 import json
 import logging
+import os
 from collections import Counter, defaultdict
 from pathlib import Path
+
+from huggingface_hub import HfApi
 
 from forecaster.agent.prompt import TOOLS
 from forecaster.schema import Question, Trajectory, read_jsonl, write_jsonl
@@ -21,6 +24,37 @@ logger = logging.getLogger(__name__)
 RECALL_OUTCOME_MARGIN = 0.1
 RECALL_MARKET_GAP = 0.3
 MESSAGE_KEYS = ("role", "content", "tool_calls", "tool_call_id", "name")
+HUB_DATASET = "forecaster-sft-trajectories"
+HUB_FILES = ("sft.jsonl", "selected_trajectories.jsonl", "stats.json", "rl_excluded_ids.txt", "README.md")
+CARD = """---
+pretty_name: Agentic forecaster SFT trajectories
+task_categories:
+- text-generation
+tags:
+- forecasting
+- tool-use
+- halo-competition
+---
+
+# Agentic forecaster SFT trajectories
+
+Search-and-forecast episodes for supervised fine-tuning of Gemma 4 26B-A4B, made for the White Circle Halo Competition.
+
+A teacher model ({teacher}) ran the forecaster's agent loop on train-split prediction-market questions (resolved before
+2026-09-01): it searched each question's date-bounded news corpus (no document published on or after the forecast
+date), read articles and answered with `<probability>0.xx</probability>`. Episodes were kept when the answer parsed,
+used at least one tool and scored a Brier score of at most {max_brier}, the best one per question, with YES and NO
+outcomes balanced to within 10%. Questions the teacher answered correctly without search, far from the market price,
+were dropped as likely memorized.
+
+- `sft.jsonl`: Halo SFT rows, `messages` (OpenAI tool-call shape, the teacher's hidden reasoning removed) and `tools`
+  (JSON text). Train with `conversation_field: messages`, `tools_field: tools`.
+- `selected_trajectories.jsonl`: the same episodes as trajectories, with probability, outcome and Brier score.
+- `stats.json`: {selected} episodes, {n_yes} YES and {n_no} NO.
+- `rl_excluded_ids.txt`: questions the RL stage leaves out as recalled.
+
+Tool results quote news articles found through GDELT and Firecrawl; each keeps its source url.
+"""
 
 
 def flag_recalled(
@@ -165,6 +199,31 @@ def main(
     return stats
 
 
+def push_private(out_dir: str | Path, teacher: str) -> str:
+    """Write the dataset card and upload the build under ``out_dir`` to the private Hub dataset
+    ``$HF_USER/forecaster-sft-trajectories``; returns its id. Raises if the repo is public or the env is unset."""
+    token, owner = os.environ.get("HF_TOKEN"), os.environ.get("HF_USER")
+    if not token or not owner:
+        raise RuntimeError("Pushing needs the HF_TOKEN and HF_USER environment variables.")
+    out_dir = Path(out_dir)
+    stats = json.loads((out_dir / "stats.json").read_text(encoding="utf-8"))
+    card = CARD.format(teacher=teacher, max_brier=stats.get("max_brier"), **stats)
+    (out_dir / "README.md").write_text(card, encoding="utf-8")
+    api = HfApi(token=token)
+    repo_id = f"{owner}/{HUB_DATASET}"
+    api.create_repo(repo_id=repo_id, repo_type="dataset", private=True, exist_ok=True)
+    if not api.repo_info(repo_id, repo_type="dataset").private:
+        raise RuntimeError(f"{repo_id} is public; the SFT data stays private until the owner publishes it.")
+    api.upload_folder(
+        repo_id=repo_id,
+        repo_type="dataset",
+        folder_path=str(out_dir),
+        allow_patterns=list(HUB_FILES),
+        commit_message="Update forecaster SFT trajectories",
+    )
+    return repo_id
+
+
 def cli(argv: list[str] | None = None) -> dict:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--questions", required=True, help="Questions JSONL (every split; only train is used).")
@@ -176,7 +235,14 @@ def cli(argv: list[str] | None = None) -> dict:
     parser.add_argument("--per-question", type=int, default=1)
     parser.add_argument("--recall-outcome-margin", type=float, default=RECALL_OUTCOME_MARGIN)
     parser.add_argument("--recall-market-gap", type=float, default=RECALL_MARKET_GAP)
-    return main(**vars(parser.parse_args(argv)))
+    parser.add_argument("--push", action="store_true", help="Upload to the private $HF_USER/" + HUB_DATASET)
+    parser.add_argument("--teacher", default=os.environ.get("TEACHER_MODEL"), help="Named in the dataset card.")
+    args = vars(parser.parse_args(argv))
+    push, teacher = args.pop("push"), args.pop("teacher")
+    stats = main(**args)
+    if push:
+        logger.info("Uploaded %s", push_private(args["out"], teacher or "the teacher model"))
+    return stats
 
 
 if __name__ == "__main__":

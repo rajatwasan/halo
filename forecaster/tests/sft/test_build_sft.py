@@ -273,3 +273,47 @@ def test_main_drops_questions_the_teacher_recalls(questions, tmp_path):
     )
     assert stats["recalled_by_teacher"] == 1 and stats["selected"] == 0
     assert (tmp_path / "out/rl_excluded_ids.txt").read_text().split() == [train.id]
+
+
+class _FakeApi:
+    def __init__(self, token, private=True):
+        self.private, self.uploads = private, []
+
+    def create_repo(self, **kwargs):
+        assert kwargs["private"] is True and kwargs["repo_type"] == "dataset"
+
+    def repo_info(self, *args, **kwargs):
+        return type("Info", (), {"private": self.private})()
+
+    def upload_folder(self, **kwargs):
+        self.uploads.append(kwargs)
+
+
+def test_push_uploads_privately_with_a_card(tmp_path, monkeypatch):
+    for name in ("sft.jsonl", "selected_trajectories.jsonl", "rl_excluded_ids.txt"):
+        (tmp_path / name).write_text("")
+    (tmp_path / "stats.json").write_text(json.dumps({"selected": 7, "n_yes": 3, "n_no": 4}))
+    api = _FakeApi("t")
+    monkeypatch.setenv("HF_TOKEN", "fixture-token")
+    monkeypatch.setenv("HF_USER", "fixture-user")
+    monkeypatch.setattr(build_sft, "HfApi", lambda token: api)
+
+    assert build_sft.push_private(tmp_path, teacher="nebius/teacher") == "fixture-user/forecaster-sft-trajectories"
+    (upload,) = api.uploads
+    assert upload["repo_id"] == "fixture-user/forecaster-sft-trajectories" and upload["repo_type"] == "dataset"
+    assert set(upload["allow_patterns"]) == {
+        "sft.jsonl",
+        "selected_trajectories.jsonl",
+        "stats.json",
+        "rl_excluded_ids.txt",
+        "README.md",
+    }
+    card = (tmp_path / "README.md").read_text()
+    assert "Halo Competition" in card and "nebius/teacher" in card and "7" in card
+
+    api.private = False
+    with pytest.raises(RuntimeError, match="public"):
+        build_sft.push_private(tmp_path, teacher="nebius/teacher")
+    monkeypatch.delenv("HF_USER")
+    with pytest.raises(RuntimeError, match="HF_USER"):
+        build_sft.push_private(tmp_path, teacher="nebius/teacher")
