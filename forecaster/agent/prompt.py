@@ -20,6 +20,21 @@ expectations. You only know what happened before today; do not assume anything a
 When you are done, give a short summary of the key evidence and your reasoning, then your final answer on its \
 own line as <probability>0.xx</probability>, a number between 0 and 1."""
 
+# Sent as a user turn before the last allowed request, which refuses tools, so an agent that would keep searching an
+# empty corpus still answers.
+FINAL_TURN_PROMPT = (
+    "You have no tool calls left. Give your final answer now: a short summary of the evidence and your reasoning, "
+    "then <probability>0.xx</probability>."
+)
+
+# The no-search ablation: the same task and answer format with no tools, so the gap measures what search adds.
+NO_SEARCH_SYSTEM_PROMPT = """You are a careful forecaster. You are given a yes/no question about a future event and \
+today's date. Estimate the probability that it resolves YES, using only what you already know. You only know what \
+happened before today; do not assume anything about later events.
+
+Give a short summary of your reasoning, then your final answer on its own line as \
+<probability>0.xx</probability>, a number between 0 and 1."""
+
 TOOLS = [
     {
         "type": "function",
