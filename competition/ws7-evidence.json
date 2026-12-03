@@ -64,7 +64,12 @@
       "Allow huggingface.co and the private Space hf.space hostname",
       "Existing HF_TOKEN must permit private Space creation/uploads; identity and scope have not yet been verified"
     ],
-    "public_actions": false
+    "public_actions": false,
+    "network_change_request": {
+      "status": "rejected",
+      "reason": "The published configuration does not allow this network access.",
+      "required_owner_action": "Update the saved/published Cloud environment configuration to allow huggingface.co and *.hf.space, then apply it to this environment or resume in an environment with those grants."
+    }
   },
   "pending_upstream_evidence": [
     "WS5 actual generated_with provenance; no OpenRouter model is configured",
