@@ -1,0 +1,126 @@
+"""Date-bounded Firecrawl search and scrape with a per-run credit ceiling."""
+
+import hashlib
+import math
+import os
+from collections.abc import Iterator
+from datetime import timedelta
+
+import requests
+
+from forecaster.data.corpus.dates import parse_published
+from forecaster.schema import Doc, Question
+
+
+class CreditBudgetExceeded(RuntimeError):
+    """The next Firecrawl request cannot fit within the remaining credits."""
+
+
+class FirecrawlProvider:
+    def __init__(self, api_key: str, credit_cap: int = 2000, session=None):
+        if not api_key:
+            raise ValueError("Set FIRECRAWL_API_KEY before building Firecrawl corpora")
+        if type(credit_cap) is not int or not 0 <= credit_cap <= 6000:
+            raise ValueError("FIRECRAWL_CREDIT_CAP must be an integer between 0 and 6000")
+        self.credit_cap = credit_cap
+        self.credits_used = 0
+        self.budget_exhausted = False
+        self.session = session if session is not None else requests.Session()
+        self._headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+
+    @classmethod
+    def from_env(cls):
+        try:
+            credit_cap = int(os.environ.get("FIRECRAWL_CREDIT_CAP", "2000"))
+        except ValueError:
+            raise ValueError("FIRECRAWL_CREDIT_CAP must be an integer between 0 and 6000") from None
+        return cls(os.environ.get("FIRECRAWL_API_KEY", ""), credit_cap=credit_cap)
+
+    def fetch(self, question: Question, queries: list[str], max_docs: int = 30) -> Iterator[Doc]:
+        if max_docs <= 0:
+            return
+        start = question.forecast_date - timedelta(days=90)
+        end = question.forecast_date - timedelta(days=1)
+        seen = set()
+        emitted = 0
+        for query in queries:
+            payload = {
+                "query": query,
+                "limit": 5,
+                "sources": ["web"],
+                "tbs": f"cdr:1,cd_min:{start:%m/%d/%Y},cd_max:{end:%m/%d/%Y}",
+            }
+            data = self._request("search", payload, reserved=2).get("data", {})
+            if not isinstance(data, dict) or not isinstance(data.get("web", []), list):
+                raise RuntimeError("Firecrawl search returned an invalid web result list")
+            for result in data.get("web", [])[:5]:
+                if not isinstance(result, dict):
+                    continue
+                url = result.get("url")
+                if not isinstance(url, str) or not url.startswith(("https://", "http://")) or url in seen:
+                    continue
+                seen.add(url)
+                scraped = self._request(
+                    "scrape",
+                    {"url": url, "formats": ["markdown", "rawHtml"], "onlyMainContent": True, "proxy": "basic"},
+                    reserved=1,
+                ).get("data", {})
+                if not isinstance(scraped, dict):
+                    raise RuntimeError("Firecrawl scrape returned an invalid document")
+                metadata = scraped.get("metadata", {})
+                if not isinstance(metadata, dict):
+                    metadata = {}
+                published = parse_published(metadata, scraped.get("rawHtml"))
+                text = scraped.get("markdown")
+                if (
+                    published is None
+                    or published >= question.forecast_date
+                    or not isinstance(text, str)
+                    or not text.strip()
+                ):
+                    continue
+                yield Doc(
+                    question_id=question.id,
+                    doc_id=hashlib.sha256(f"{question.id}\n{url}".encode()).hexdigest(),
+                    url=url,
+                    title=str(metadata.get("title") or result.get("title") or ""),
+                    published_date=published,
+                    text=text,
+                    source_query=query,
+                    provider="firecrawl",
+                )
+                emitted += 1
+                if emitted >= max_docs:
+                    return
+
+    def _request(self, operation: str, payload: dict, reserved: int) -> dict:
+        if self.credits_used + reserved > self.credit_cap:
+            self.budget_exhausted = True
+            raise CreditBudgetExceeded("Firecrawl credit ceiling reached; partial corpus retained")
+        # Reserve before sending: even a timed-out request may have been billed.
+        self.credits_used += reserved
+        self.budget_exhausted = self.credits_used >= self.credit_cap
+        try:
+            response = self.session.post(
+                f"https://api.firecrawl.dev/v2/{operation}",
+                headers=self._headers,
+                json=payload,
+                timeout=60,
+            )
+        except requests.RequestException:
+            raise RuntimeError(f"Firecrawl {operation} request failed; reserved credits retained") from None
+        if not 200 <= response.status_code < 300:
+            raise RuntimeError(f"Firecrawl {operation} returned HTTP {response.status_code}")
+        try:
+            result = response.json()
+        except ValueError:
+            raise RuntimeError(f"Firecrawl {operation} returned invalid JSON") from None
+        if not isinstance(result, dict) or result.get("success") is not True:
+            raise RuntimeError(f"Firecrawl {operation} reported failure")
+        reported = result.get("creditsUsed")
+        if isinstance(reported, (int, float)) and math.isfinite(reported) and reported > reserved:
+            self.credits_used += math.ceil(reported) - reserved
+            self.budget_exhausted = self.credits_used >= self.credit_cap
+            if self.credits_used > self.credit_cap:
+                raise CreditBudgetExceeded("Firecrawl reported charges above reservation; stopping all requests")
+        return result
