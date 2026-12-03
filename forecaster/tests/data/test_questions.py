@@ -154,7 +154,6 @@ def test_future_fresh_snapshot_dropped(questions):
 
 
 def test_builder_writes_all_splits_and_samples(questions, monkeypatch, tmp_path):
-
     rows = []
     for index, (split, resolved) in enumerate(
         [
@@ -196,7 +195,6 @@ def test_builder_writes_all_splits_and_samples(questions, monkeypatch, tmp_path)
 
 
 def test_builder_records_source_failure_and_does_not_upload(monkeypatch, tmp_path):
-
     for adapter in [build.polymarket, build.kalshi, build.manifold, build.metaculus]:
         monkeypatch.setattr(adapter, "fetch_resolved", lambda *args: [])
         monkeypatch.setattr(adapter, "fetch_open", lambda *args: [])
