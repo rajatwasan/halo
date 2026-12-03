@@ -32,6 +32,14 @@ class CreditBudgetExceeded(RuntimeError):
     """The next Firecrawl request cannot fit within the remaining credits."""
 
 
+class PageUnavailable(RuntimeError):
+    """Firecrawl could not scrape one page (blocked site, missing page, upstream failure); the corpus skips it."""
+
+
+# Statuses that condemn the account or request shape, not the page: they stop the build.
+ACCOUNT_STATUS = frozenset({400, 401, 402, 429})
+
+
 class FirecrawlProvider:
     def __init__(self, api_key: str, credit_cap: int = 2000, session=None):
         if not api_key:
@@ -76,11 +84,14 @@ class FirecrawlProvider:
                 if not isinstance(url, str) or not url.startswith(("https://", "http://")) or url in seen:
                     continue
                 seen.add(url)
-                scraped = self._request(
-                    "scrape",
-                    {"url": url, "formats": ["markdown", "rawHtml"], "onlyMainContent": True, "proxy": "basic"},
-                    reserved=1,
-                ).get("data", {})
+                try:
+                    scraped = self._request(
+                        "scrape",
+                        {"url": url, "formats": ["markdown", "rawHtml"], "onlyMainContent": True, "proxy": "basic"},
+                        reserved=1,
+                    ).get("data", {})
+                except PageUnavailable:
+                    continue
                 if not isinstance(scraped, dict):
                     raise RuntimeError("Firecrawl scrape returned an invalid document")
                 metadata = scraped.get("metadata", {})
@@ -130,6 +141,8 @@ class FirecrawlProvider:
             if response.status_code != 429 or attempt == RATE_LIMIT_ATTEMPTS - 1:
                 break
             time.sleep(_retry_after(response))
+        if operation == "scrape" and response.status_code >= 400 and response.status_code not in ACCOUNT_STATUS:
+            raise PageUnavailable(f"Firecrawl scrape returned HTTP {response.status_code}")
         if not 200 <= response.status_code < 300:
             raise RuntimeError(f"Firecrawl {operation} returned HTTP {response.status_code}")
         try:

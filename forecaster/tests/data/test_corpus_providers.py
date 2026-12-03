@@ -199,3 +199,39 @@ def test_firecrawl_gives_up_after_repeated_rate_limits(question, monkeypatch):
     with pytest.raises(RuntimeError, match="HTTP 429"):
         list(FirecrawlProvider("test-key", session=session).fetch(question, ["one"]))
     assert session.post.call_count == 4
+
+
+def refused(status):
+    result = Mock()
+    result.status_code = status
+    result.json.return_value = {"success": False, "error": "This website is not supported"}
+    return result
+
+
+@pytest.mark.parametrize("status", [403, 404, 408, 500, 502])
+def test_firecrawl_skips_a_page_it_cannot_scrape(question, status):
+    session = Mock()
+    two_hits = {
+        "success": True,
+        "data": {"web": [{"url": "https://blocked.example/a"}, {"url": "https://news.example/story"}]},
+    }
+    session.post.side_effect = [response(two_hits), refused(status), response(scrape_result())]
+    provider = FirecrawlProvider("test-key", session=session)
+    docs = list(provider.fetch(question, ["one"]))
+    assert [d.url for d in docs] == ["https://news.example/story"]
+    assert provider.credits_used == 4
+
+
+@pytest.mark.parametrize("status", [401, 402])
+def test_firecrawl_account_errors_still_stop_the_scrape(question, status):
+    session = Mock()
+    session.post.side_effect = [response(search_result()), refused(status)]
+    with pytest.raises(RuntimeError, match=f"HTTP {status}"):
+        list(FirecrawlProvider("test-key", session=session).fetch(question, ["one"]))
+
+
+def test_firecrawl_search_failure_still_stops(question):
+    session = Mock()
+    session.post.side_effect = [refused(500)]
+    with pytest.raises(RuntimeError, match="HTTP 500"):
+        list(FirecrawlProvider("test-key", session=session).fetch(question, ["one"]))
