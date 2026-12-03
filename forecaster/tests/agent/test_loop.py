@@ -186,3 +186,19 @@ def test_no_search_ablation_refuses_stray_tool_calls(fed):
     traj = run_episode(client, "m", q, None, seed=0, search=False)
     assert set(json.loads(_tool_messages(traj)[0]["content"])) == {"error"}
     assert traj.probability == 0.25
+
+
+def test_loop_keeps_reasoning_in_trajectory_but_never_sends_it(fed):
+    q, index = fed
+    client = ScriptedClient(
+        [
+            turn(tool_calls=[tool_call("search", {"query": "fed"})], reasoning="Check the futures."),
+            turn("<probability>0.2</probability>", reasoning="Futures say low."),
+        ]
+    )
+    traj = run_episode(client, "m", q, index, seed=0)
+    assert [m.get("reasoning_content") for m in traj.messages if m["role"] == "assistant"] == [
+        "Check the futures.",
+        "Futures say low.",
+    ]
+    assert all("reasoning_content" not in m for r in client.requests for m in r["messages"])
