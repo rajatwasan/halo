@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -60,10 +61,9 @@ def test_run_eval_writes_summary_with_three_seeds(tmp_path, client):
 def test_run_eval_never_sends_a_doc_on_or_after_forecast_date(tmp_path, client):
     run_eval.main("m", "http://unused/v1", QUESTIONS, CORPUS, seeds=[0], out=str(tmp_path), client=client)
     sent = " ".join(json.dumps(r["messages"]) for r in client.requests)
-    results = [
-        doc for r in client.requests for m in r["messages"] if m["role"] == "tool" for doc in json.loads(m["content"])
-    ]
-    assert results and all(d["published_date"] < "2026-03-01" or d["url"].endswith("starship-flight") for d in results)
+    tool_text = "\n".join(m["content"] for r in client.requests for m in r["messages"] if m["role"] == "tool")
+    dates = re.findall(r"published: (\S+)", tool_text)
+    assert dates and all(d < "2026-03-01" or d == "2026-08-30" for d in dates)
     assert "fed-on-forecast-date" not in sent and "fed-decision" not in sent and "undated" not in sent
 
 

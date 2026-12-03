@@ -3,59 +3,54 @@
 ``client`` is anything with an OpenAI-SDK ``chat.completions.create``, so one loop drives vLLM, Nebius and OpenRouter.
 """
 
+import ast
 import json
 import logging
 
+from forecaster.agent import tools
 from forecaster.agent.parse import parse_probability
 from forecaster.agent.prompt import (
     FINAL_TURN_PROMPT,
     MAX_TURNS,
     NO_SEARCH_SYSTEM_PROMPT,
-    READ_MAX_CHARS,
-    SEARCH_K,
-    SNIPPET_CHARS,
     SYSTEM_PROMPT,
     TOOLS,
     render_question,
 )
 from forecaster.metrics import brier
 from forecaster.retrieval import CorpusIndex
-from forecaster.schema import Doc, Question, Trajectory
+from forecaster.schema import Question, Trajectory
 
 logger = logging.getLogger(__name__)
 
 
-def _doc_header(doc: Doc) -> dict:
-    return {"title": doc.title, "url": doc.url, "published_date": doc.published_date.isoformat()}
-
-
-def _error(message: str) -> str:
-    return json.dumps({"error": message})
+def _parse_arguments(raw: str | None) -> dict:
+    """Arguments as Halo's ``NativeToolCall`` reads them: JSON, else a Python literal, else nothing."""
+    try:
+        arguments = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        try:
+            arguments = ast.literal_eval(raw.strip())
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+            arguments = {}
+    return arguments if isinstance(arguments, dict) else {}
 
 
 def _run_tool(name: str, raw_arguments: str | None, index: CorpusIndex | None) -> str:
-    """The tool message content for one call: JSON results, or a JSON ``{"error": ...}`` the model can read and fix."""
-    if index is None:
-        return _error("Tools are disabled in this episode; answer from what you know.")
-    if name not in ("search", "read"):
-        return _error(f"Unknown tool {name!r}; the tools are search(query) and read(url).")
-    try:
-        arguments = json.loads(raw_arguments or "{}")
-    except json.JSONDecodeError:
-        return _error(f"Arguments to {name} are not valid JSON.")
+    """The tool message for one call, worded as the RL environment's Halo tool registry words it."""
+    handlers = {"search": tools.search, "read": tools.read} if index is not None else {}
+    if name not in handlers:
+        return f"Error: Unknown tool '{name}'. Available tools: {', '.join(sorted(handlers)) or 'none'}"
     key = "query" if name == "search" else "url"
-    value = arguments.get(key) if isinstance(arguments, dict) else None
-    if not isinstance(value, str):
-        return _error(f"{name} takes one string argument {key!r}.")
-    if name == "search":
-        return json.dumps(
-            [{**_doc_header(d), "snippet": d.text[:SNIPPET_CHARS]} for d in index.search(value, k=SEARCH_K)],
-            ensure_ascii=False,
-        )
-    doc = index.read(value)
-    if doc is None:
-        return _error(f"No search result has url {value!r}; read only urls that search returned.")
-    return json.dumps({**_doc_header(doc), "text": doc.text[:READ_MAX_CHARS]}, ensure_ascii=False)
+    value = _parse_arguments(raw_arguments).get(key)
+    if value is None:
+        return f"Error: {name}: missing a required argument: {key!r}"
+    if not isinstance(value, str | int | float):
+        return f"Error: {name}: {key} must be a string, got {type(value).__name__}"
+    try:
+        return handlers[name](index, str(value))
+    except tools.ToolError as e:
+        return f"Error: {e}"
 
 
 def _assistant_message(message) -> dict:
