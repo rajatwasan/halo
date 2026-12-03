@@ -9,8 +9,10 @@ def tool_call(name: str, arguments: dict | str, call_id: str = "call_0") -> Simp
     return SimpleNamespace(id=call_id, type="function", function=SimpleNamespace(name=name, arguments=args))
 
 
-def turn(content: str | None = None, tool_calls: list | None = None) -> SimpleNamespace:
+def turn(content: str | None = None, tool_calls: list | None = None, reasoning: str | None = None) -> SimpleNamespace:
     message = SimpleNamespace(role="assistant", content=content, tool_calls=tool_calls)
+    if reasoning is not None:
+        message.reasoning_content = reasoning
     return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")])
 
 

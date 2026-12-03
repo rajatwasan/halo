@@ -59,6 +59,9 @@ def _run_tool(name: str, raw_arguments: str | None, index: CorpusIndex | None) -
 
 def _assistant_message(message) -> dict:
     out = {"role": "assistant", "content": message.content or ""}
+    reasoning = getattr(message, "reasoning_content", None)
+    if reasoning:
+        out["reasoning_content"] = reasoning
     tool_calls = getattr(message, "tool_calls", None)
     if tool_calls:
         out["tool_calls"] = [
@@ -100,7 +103,9 @@ def run_episode(
     finish = "max_turns"
     for _ in range(max_turns):
         try:
-            response = client.chat.completions.create(messages=messages, **request)
+            # Reasoning stays in the trajectory for distillation but is not replayed, as chat templates drop it.
+            sent = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
+            response = client.chat.completions.create(messages=sent, **request)
             message = response.choices[0].message
         except Exception as e:
             logger.warning("Episode %s seed %d: request to %s failed: %r", q.id, seed, model, e)
