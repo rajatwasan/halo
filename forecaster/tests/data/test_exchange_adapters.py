@@ -117,9 +117,59 @@ def test_kalshi_cursor_pagination(monkeypatch):
         if "candlesticks" in url:
             return data["candlesticks"]
         seen.append(params.copy())
-        return pages.pop(0)
+        return pages.pop(0) if pages else {"markets": [], "cursor": ""}
 
     monkeypatch.setattr(kalshi, "get_json", get_json)
     questions = kalshi.fetch_resolved(date(2026, 6, 1), date(2026, 6, 30))
     assert len(questions) == 1
     assert seen[1]["cursor"] == "next-page"
+
+
+def test_kalshi_fetches_archive_and_fixed_point_prices(monkeypatch):
+    data = json.loads((FIXTURES / "kalshi_synthetic.json").read_text())
+    calls = []
+
+    def get_json(url, params=None):
+        calls.append(url)
+        if "/historical/markets/" in url and url.endswith("candlesticks"):
+            return {"candlesticks": [{"end_period_ts": 1767312000, "price": {"close": "0.3700"}}]}
+        if url.endswith("/historical/markets"):
+            return {"markets": [data["market"]], "cursor": ""}
+        return {"markets": [], "cursor": ""}
+
+    monkeypatch.setattr(kalshi, "get_json", get_json)
+    questions = kalshi.fetch_resolved(date(2026, 6, 1), date(2026, 6, 30))
+    assert len(questions) == 1
+    assert questions[0].market_prob == 0.37
+    assert any("/historical/markets/" in url and url.endswith("candlesticks") for url in calls)
+
+
+def test_kalshi_event_category_and_yes_title(monkeypatch):
+    data = json.loads((FIXTURES / "kalshi_synthetic.json").read_text())
+    market = data["market"]
+    market.pop("category")
+    market.update(title="Example referendum", yes_sub_title="Passes with more than 60%")
+
+    def get_json(url, params=None):
+        if "/events/" in url:
+            return {"event": {"category": "Politics", "title": "Example referendum"}}
+        return data["candlesticks"]
+
+    monkeypatch.setattr(kalshi, "get_json", get_json)
+    question = kalshi.parse_market(market)
+    assert question.category == "politics"
+    assert "60%" in question.title
+
+
+def test_polymarket_fetches_category_from_tags(monkeypatch):
+    data = json.loads((FIXTURES / "polymarket_synthetic.json").read_text())
+    market = data["market"]
+    market.pop("category")
+
+    def get_json(url, params=None):
+        if url.endswith("/tags"):
+            return [{"label": "Politics", "slug": "politics"}, {"label": "Elections", "slug": "elections"}]
+        return data["history"]
+
+    monkeypatch.setattr(polymarket, "get_json", get_json)
+    assert polymarket.parse_market(market).category == "politics"

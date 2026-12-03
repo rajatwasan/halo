@@ -25,6 +25,26 @@ def _list(value) -> list:
     return value if isinstance(value, list) else []
 
 
+def _category(market: dict) -> str:
+    if market.get("category"):
+        return str(market["category"])
+    tags = market.get("tags")
+    if tags is None:
+        try:
+            tags = get_json(f"{GAMMA_URL}/{market['id']}/tags")
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            return "unknown"
+    if not isinstance(tags, list):
+        raise ValueError("Polymarket tags response must be a list")
+    broad_categories = {"politics", "sports", "crypto", "economics", "finance", "science", "technology", "culture"}
+    for tag in tags:
+        if isinstance(tag, dict) and str(tag.get("slug", "")).lower() in broad_categories:
+            return str(tag.get("label") or tag["slug"])
+    return "unknown"
+
+
 def _binary_outcome(market: dict, fresh: bool) -> tuple[int, int | None] | None:
     outcomes = [str(item).strip().lower() for item in _list(market.get("outcomes"))]
     if len(outcomes) != 2 or set(outcomes) != {"yes", "no"}:
@@ -110,7 +130,7 @@ def parse_market(market: dict, *, fresh: bool = False) -> Question | None:
         outcome=outcome,
         history=_history(str(tokens[yes_index]), opened, forecast),
         volume=market.get("volumeNum", market.get("volume")),
-        category=market.get("category", "unknown"),
+        category=_category(market),
         url=f"https://polymarket.com/event/{market.get('slug', market_id)}",
     )
 
