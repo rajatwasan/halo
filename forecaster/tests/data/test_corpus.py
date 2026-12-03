@@ -188,3 +188,5 @@ def test_full_pipeline_with_mocked_http(monkeypatch, tmp_path, questions):
     assert stats["audit_dropped"] == 1
     assert len(stats["audited_examples"]) == 5
     assert stats["empty_corpus_pct"] == 0
+    assert stats["n_completed"] == 1
+    assert stats["status"] == "complete"

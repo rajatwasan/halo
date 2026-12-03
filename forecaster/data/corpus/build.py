@@ -100,10 +100,13 @@ def main(questions_path: str, out_path: str, provider: str, max_docs: int = 30, 
                 exhausted = True
             # The audit runs on partial results too; budget exhaustion cannot bypass it.
             docs.extend(auditor.filter(question, candidates))
-            if exhausted or getattr(collector, "budget_exhausted", False):
+            if exhausted:
                 status = "budget_exhausted"
                 break
             completed.add(question.id)
+            if getattr(collector, "budget_exhausted", False) and len(completed) < len(questions):
+                status = "budget_exhausted"
+                break
             _write_checkpoint(path, questions, docs, completed, collector, auditor, status, errors)
     except Exception as exc:
         status = "error"
