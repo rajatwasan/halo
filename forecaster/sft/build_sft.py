@@ -14,7 +14,8 @@ from pathlib import Path
 
 from huggingface_hub import HfApi
 
-from forecaster.agent.prompt import TOOLS
+from forecaster.agent.prompt import FINAL_TURN_PROMPT, TOOLS
+from forecaster.agent.tools import NO_RESULTS
 from forecaster.schema import Question, Trajectory, read_jsonl, write_jsonl
 
 logger = logging.getLogger(__name__)
@@ -43,13 +44,14 @@ Search-and-forecast episodes for supervised fine-tuning of Gemma 4 26B-A4B, made
 A teacher model ({teacher}) ran the forecaster's agent loop on train-split prediction-market questions (resolved before
 2026-09-01): it searched each question's date-bounded news corpus (no document published on or after the forecast
 date), read articles and answered with `<probability>0.xx</probability>`. Episodes were kept when the answer parsed,
-used at least one tool and scored a Brier score of at most {max_brier}, the best one per question, with YES and NO
+got at least one search or read result, called at most {max_calls_per_turn} tools per turn and scored a Brier score of at most {max_brier}, the best one per question, with YES and NO
 outcomes balanced to within 10%. Questions the teacher answered correctly without search, far from the market price,
 were dropped as likely memorized.
 
 - `sft.jsonl`: Halo SFT rows, `messages` (OpenAI tool-call shape, the teacher's hidden reasoning removed) and `tools`
   (JSON text). Train with `conversation_field: messages`, `tools_field: tools`.
-- `selected_trajectories.jsonl`: the same episodes as trajectories, with probability, outcome and Brier score.
+- `selected_trajectories.jsonl`: the same episodes as trajectories, with probability, outcome and Brier score, and
+  the teacher's reasoning (`reasoning_content`) where its API returned it.
 - `stats.json`: {selected} episodes, {n_yes} YES and {n_no} NO.
 - `rl_excluded_ids.txt`: questions the RL stage leaves out as recalled.
 
@@ -87,8 +89,34 @@ def rl_excluded(teacher: set[str], base: set[str] | None) -> set[str]:
     return set(teacher) if base is None else teacher & base
 
 
-def _max_calls_per_turn(t: Trajectory) -> int:
-    return max((len(m.get("tool_calls") or []) for m in t.messages if m["role"] == "assistant"), default=0)
+def _run_calls(t: Trajectory) -> list[list[dict]]:
+    """The tool calls of each assistant turn but the last, whose calls are never run."""
+    turns = [m for m in t.messages if m["role"] == "assistant"][:-1]
+    return [m.get("tool_calls") or [] for m in turns]
+
+
+def _has_evidence(t: Trajectory) -> bool:
+    return any(
+        m["role"] == "tool" and not m["content"].startswith("Error:") and m["content"] != NO_RESULTS
+        for m in t.messages
+    )
+
+
+def _is_json_object(text) -> bool:
+    try:
+        return isinstance(json.loads(text), dict)
+    except (TypeError, json.JSONDecodeError):
+        return False
+
+
+def _is_trainable(t: Trajectory, max_calls_per_turn: int | None) -> bool:
+    """Halo's SFT render raises on call arguments that are not a JSON object, failing the whole dataset map."""
+    calls = _run_calls(t)
+    return (
+        _has_evidence(t)
+        and all(_is_json_object(c["function"]["arguments"]) for turn in calls for c in turn)
+        and (max_calls_per_turn is None or max(map(len, calls), default=0) <= max_calls_per_turn)
+    )
 
 
 def _rank(t: Trajectory) -> tuple[float, int]:
@@ -98,8 +126,8 @@ def _rank(t: Trajectory) -> tuple[float, int]:
 def select(
     trajs: list[Trajectory], max_brier: float = 0.15, per_question: int = 1, max_calls_per_turn: int | None = 2
 ) -> list[Trajectory]:
-    """Valid answers backed by at least one tool call with Brier at most ``max_brier`` and no turn calling more
-    than ``max_calls_per_turn`` tools (the RL environment's ``max_tool_calls_per_turn``: it drops the extras; ``None``
+    """Valid answers backed by at least one successful tool result, with JSON-object call arguments, Brier at most
+    ``max_brier`` and no turn calling more than ``max_calls_per_turn`` tools (the RL environment's ``max_tool_calls_per_turn``: it drops the extras; ``None``
     for no cap); the ``per_question`` best of each question; then the majority outcome cut to its best-scored trajectories until YES and NO counts differ
     by at most 10% of the total. Order: by question id, then Brier."""
     by_question: dict[str, list[Trajectory]] = defaultdict(list)
@@ -107,9 +135,8 @@ def select(
         if (
             t.finish == "answer"
             and t.brier is not None
-            and t.n_tool_calls > 0
             and t.brier <= max_brier
-            and (max_calls_per_turn is None or _max_calls_per_turn(t) <= max_calls_per_turn)
+            and _is_trainable(t, max_calls_per_turn)
         ):
             by_question[t.question_id].append(t)
     kept = [t for qid in sorted(by_question) for t in sorted(by_question[qid], key=_rank)[:per_question]]
@@ -123,12 +150,16 @@ def select(
 
 
 def _sft_message(message: dict, last: bool) -> dict:
-    # The teacher's hidden reasoning is not distilled: the student answers with thinking off, in visible text.
+    # The teacher's hidden reasoning is not distilled: the student's forecast is argued in its visible answer.
     out = {k: message[k] for k in MESSAGE_KEYS if k in message}
     out["content"] = out.get("content") or ""
-    if last:
-        # Calls beside the final answer were never run, so no tool reply follows them.
-        out.pop("tool_calls", None)
+    if out.get("tool_calls"):
+        if last:
+            # Calls beside the final answer were never run, so no tool reply follows them.
+            out.pop("tool_calls")
+        else:
+            # The template writes a call turn's text after its tool replies, where the teacher never wrote it.
+            out["content"] = ""
     return out
 
 
@@ -144,8 +175,10 @@ def export_rows(trajs: list[Trajectory]) -> list[dict]:
                 f"Trajectory {t.question_id} seed {t.seed} finished '{t.finish}'; only answered episodes are "
                 f"exported (filter them with select)."
             )
-        last = len(t.messages) - 1
-        messages = [_sft_message(m, i == last) for i, m in enumerate(t.messages)]
+        # Without the final-turn nudge the answer continues the model turn after the tool replies; with it, the
+        # template would close that turn with a <turn|> the teacher never wrote.
+        kept = [m for m in t.messages if not (m["role"] == "user" and m["content"] == FINAL_TURN_PROMPT)]
+        messages = [_sft_message(m, i == len(kept) - 1) for i, m in enumerate(kept)]
         rows.append({"question_id": t.question_id, "messages": messages, "tools": tools_json})
     return rows
 
@@ -184,14 +217,20 @@ def main(
         )
 
     kept = select([t for t in trajs if t.question_id not in recalled], max_brier, per_question, max_calls_per_turn)
-    rows = export_rows(kept)
     out_dir = Path(out)
     out_dir.mkdir(parents=True, exist_ok=True)
+    excluded = sorted(rl_excluded(recalled, base_recalled))
+    (out_dir / "rl_excluded_ids.txt").write_text("".join(f"{qid}\n" for qid in excluded), encoding="utf-8")
+    if not kept:
+        raise ValueError(
+            f"The SFT build selected no trajectories of {len(trajs)} ({dict(Counter(t.finish for t in trajs))}): no "
+            f"episode passed the filters, or only one outcome did, which the YES/NO balance cuts to nothing. Raise "
+            f"--max-brier or roll out more questions."
+        )
+    rows = export_rows(kept)
     with open(out_dir / "sft.jsonl", "w", encoding="utf-8") as f:
         f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
     write_jsonl(out_dir / "selected_trajectories.jsonl", kept)
-    excluded = sorted(rl_excluded(recalled, base_recalled))
-    (out_dir / "rl_excluded_ids.txt").write_text("".join(f"{qid}\n" for qid in excluded), encoding="utf-8")
 
     n_yes = sum(t.outcome for t in kept)
     stats = {
@@ -222,7 +261,7 @@ def push_private(out_dir: str | Path, teacher: str) -> str:
         raise RuntimeError("Pushing needs the HF_TOKEN and HF_USER environment variables.")
     out_dir = Path(out_dir)
     stats = json.loads((out_dir / "stats.json").read_text(encoding="utf-8"))
-    card = CARD.format(teacher=teacher, max_brier=stats.get("max_brier"), **stats)
+    card = CARD.format(teacher=teacher, **stats)
     (out_dir / "README.md").write_text(card, encoding="utf-8")
     api = HfApi(token=token)
     repo_id = f"{owner}/{HUB_DATASET}"

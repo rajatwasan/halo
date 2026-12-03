@@ -85,3 +85,35 @@ def test_teacher_recall_probe_runs_without_search(files):
     assert len(probe) == 2 and all(t.n_tool_calls == 0 and t.probability == 0.4 for t in probe)
     assert stats["probe_written"] == 2
     assert sum("tools" not in r for r in client.requests) == 2
+
+
+def test_teacher_resume_survives_a_truncated_last_line_and_refuses_another_model(files):
+    _run(files, _client(), rollouts=2)
+    path = files / "t.jsonl"
+    lines = path.read_text().splitlines(keepends=True)
+    path.write_text(lines[0] + lines[1][:40])  # killed mid-write
+    stats = _run(files, _client(), rollouts=2)
+    assert stats["written"] == 1 and stats["skipped"] == 1
+    assert sorted(t.seed for t in read_jsonl(path, Trajectory)) == [0, 1]
+
+    with pytest.raises(ValueError, match="teacher-model"):
+        teacher.main(
+            questions=str(files / "q.jsonl"),
+            corpus=str(files / "c.jsonl"),
+            out=str(path),
+            model="other-model",
+            client=_client(),
+        )
+
+
+def test_teacher_interrupt_cancels_queued_episodes(files, questions):
+    many = [q.__class__(**{**q.__dict__, "id": f"{q.id}-{i}"}) for q in questions for i in range(20)]
+    write_jsonl(files / "q.jsonl", many)
+
+    def reply(request):
+        raise KeyboardInterrupt
+
+    client = ScriptedClient(reply)
+    with pytest.raises(KeyboardInterrupt):
+        _run(files, client, rollouts=3, concurrency=2)
+    assert len(client.requests) < 10, "queued episodes must not run after an interrupt"

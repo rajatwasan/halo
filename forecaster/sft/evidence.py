@@ -47,9 +47,9 @@ _VERDICT = re.compile(r'"verdict"\s*:\s*"(pass|fail)"', re.IGNORECASE)
 
 
 def parse_verdict(text: str | None) -> bool | None:
-    """``True`` for a pass, ``False`` for a fail, ``None`` when the reply holds no verdict."""
-    found = _VERDICT.search(text or "")
-    return None if found is None else found.group(1).lower() == "pass"
+    """The reply's last verdict: ``True`` for a pass, ``False`` for a fail, ``None`` when it holds none."""
+    found = _VERDICT.findall(text or "")
+    return found[-1].lower() == "pass" if found else None
 
 
 def build_judge_prompt(traj: Trajectory, doc_chars: int = DOC_CHARS) -> str:

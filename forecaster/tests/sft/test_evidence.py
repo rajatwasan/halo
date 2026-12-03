@@ -31,6 +31,8 @@ def test_parse_verdict():
     assert parse_verdict('Sure.\n```json\n{"verdict": "FAIL"}\n```') is False
     assert parse_verdict("I think it passes") is None
     assert parse_verdict(None) is None
+    # A judge that echoes the schema before answering is read by its last verdict.
+    assert parse_verdict('Format: {"verdict": "pass"}. Answer: {"verdict": "fail"}') is False
 
 
 def test_judge_sees_evidence_and_answer_not_reasoning_or_outcome():

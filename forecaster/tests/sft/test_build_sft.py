@@ -18,11 +18,20 @@ TEMPLATE = REPO / "jinja-templates/gemma4/gemma4-reasoning-effort.jinja"
 
 
 def _traj(qid, outcome, p, *, seed=0, n_tool_calls=2, finish="answer"):
+    """An episode whose ``n_tool_calls`` searches, made one per turn, each returned a result."""
+    messages = [{"role": "system", "content": ""}, {"role": "user", "content": ""}]
+    for i in range(n_tool_calls):
+        call = {"id": f"c{i}", "type": "function", "function": {"name": "search", "arguments": '{"query": "x"}'}}
+        messages += [
+            {"role": "assistant", "content": "", "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": f"c{i}", "name": "search", "content": "[1] A result"},
+        ]
+    messages.append({"role": "assistant", "content": f"<probability>{p}</probability>"})
     return Trajectory(
         question_id=qid,
         model="teacher",
         seed=seed,
-        messages=[],
+        messages=messages,
         probability=p,
         outcome=outcome,
         brier=None if p is None else (p - outcome) ** 2,
@@ -134,7 +143,7 @@ def _with_turns(t, calls_per_turn):
             {"id": f"c{i}", "type": "function", "function": {"name": "search", "arguments": "{}"}} for i in range(n)
         ]
         t.messages.append({"role": "assistant", "content": "", "tool_calls": calls})
-        t.messages += [{"role": "tool", "tool_call_id": f"c{i}", "name": "search", "content": ""} for i in range(n)]
+        t.messages += [{"role": "tool", "tool_call_id": f"c{i}", "name": "search", "content": "hit"} for i in range(n)]
     t.messages.append({"role": "assistant", "content": "<probability>0.9</probability>"})
     t.n_tool_calls = sum(calls_per_turn)
     return t
@@ -207,7 +216,11 @@ def test_export_matches_halo_sft_schema(questions, tmp_path):
     assert json.loads(row["tools"]) == TOOLS
     assert row["question_id"] == "pm-001"
     roles = [m["role"] for m in row["messages"]]
-    assert roles == ["system", "user", "assistant", "tool", "assistant", "tool", "user", "assistant"]
+    # The final-turn nudge is dropped: the template would close the model turn before it with a <turn|> the teacher
+    # never wrote, trained right after a tool reply.
+    assert roles == ["system", "user", "assistant", "tool", "assistant", "tool", "assistant"]
+    # The template writes a call turn's text after its tool replies, so it is not trained there.
+    assert row["messages"][4]["content"] == ""
     assert all(set(m) <= {"role", "content", "tool_calls", "tool_call_id", "name"} for m in row["messages"])
     assert all(isinstance(m["content"], str) for m in row["messages"])
     # The teacher's hidden reasoning is not distilled: the student answers with thinking off, in visible text.
@@ -226,7 +239,9 @@ def test_export_matches_halo_sft_schema(questions, tmp_path):
     assert '<|tool_call>call:search{query:<|"|>fed cut<|"|>}<tool_call|>' in text
     assert '<|tool_call>call:read{url:<|"|>https://e.com/a<|"|>}<tool_call|>' in text
     assert "<|tool_response>response:search{value:" in text
-    assert text.rstrip().endswith("<probability>0.2</probability><turn|>")
+    assert text.rstrip().endswith("<tool_response|>Futures imply a low chance.\n<probability>0.2</probability><turn|>")
+    assert text.count("<turn|>") == 3  # system, question, and the one model turn
+    assert "Reading the top hit." not in text
     assert "null" not in text and "None" not in text
     assert text == _render(row)
 
@@ -240,6 +255,31 @@ def test_export_drops_unrun_calls_of_the_final_turn(questions):
     (row,) = export_rows([t])
     assert "tool_calls" not in row["messages"][-1]
     assert row["messages"][-1]["content"].endswith("<probability>0.2</probability>")
+
+
+def test_select_requires_a_successful_tool_result_and_json_arguments(questions):
+    q = next(q for q in questions if q.id == "pm-001")
+    good = _episode(q, p=0.1)
+    errors_only = _episode(q, p=0.1)
+    errors_only.question_id = "errs"
+    for m in errors_only.messages:
+        if m["role"] == "tool":
+            m["content"] = "Error: no document at 'x'"
+    python_args = _episode(q, p=0.1)
+    python_args.question_id = "pyargs"
+    python_args.messages[2]["tool_calls"][0]["function"]["arguments"] = "{'query': 'fed cut'}"
+    trajs = _mirrored([good, errors_only, python_args])
+    for t in trajs[3:]:
+        t.messages = [dict(m) for m in good.messages]
+    assert _ids(select(trajs)) == ["pm-001"]
+
+
+def test_cap_ignores_unrun_calls_of_the_final_turn():
+    t = _with_turns(_traj("a", 1, 0.9), [2, 1])
+    t.messages[-1]["tool_calls"] = [
+        {"id": f"x{i}", "function": {"name": "search", "arguments": "{}"}} for i in range(3)
+    ]
+    assert _ids(select([t, _with_turns(_traj("a~", 0, 0.1), [1])])) == ["a"]
 
 
 def test_export_refuses_non_answer(questions):
@@ -283,18 +323,24 @@ def test_main_builds_dataset_from_train_only(questions, tmp_path):
 
 def test_main_drops_questions_the_teacher_recalls(questions, tmp_path):
     train = next(q for q in questions if q.split == "train")  # outcome 0, market 0.22
-    write_jsonl(tmp_path / "q.jsonl", questions)
-    write_jsonl(tmp_path / "t.jsonl", [_episode(train, p=0.1)])
+    yes = dataclasses.replace(train, id="pm-001-yes", outcome=1)
+    write_jsonl(tmp_path / "q.jsonl", [*questions, yes])
+    write_jsonl(tmp_path / "t.jsonl", [_episode(train, p=0.1), _episode(yes, p=0.9)])
     write_jsonl(tmp_path / "probe.jsonl", [_traj(train.id, 0, 0.02, n_tool_calls=0)])  # 0.2 from the market
-    stats = build_sft.main(
-        questions=str(tmp_path / "q.jsonl"),
-        trajectories=[str(tmp_path / "t.jsonl")],
-        probe=str(tmp_path / "probe.jsonl"),
-        out=str(tmp_path / "out"),
-        recall_market_gap=0.15,
-    )
-    assert stats["recalled_by_teacher"] == 1 and stats["selected"] == 0
-    assert (tmp_path / "out/rl_excluded_ids.txt").read_text().split() == [train.id]
+    kwargs = {
+        "questions": str(tmp_path / "q.jsonl"),
+        "trajectories": [str(tmp_path / "t.jsonl")],
+        "probe": str(tmp_path / "probe.jsonl"),
+        "out": str(tmp_path / "out"),
+    }
+    assert build_sft.main(**kwargs)["selected"] == 2  # 0.2 from the market is under the default 0.3 gap
+
+    # Recalled at a 0.15 gap, the NO question goes, and the YES question alone cannot be balanced: an empty
+    # dataset is refused rather than written, and RL still learns what to leave out.
+    with pytest.raises(ValueError, match="selected no trajectories"):
+        build_sft.main(**{**kwargs, "out": str(tmp_path / "out2")}, recall_market_gap=0.15)
+    assert (tmp_path / "out2/rl_excluded_ids.txt").read_text().split() == [train.id]
+    assert not (tmp_path / "out2/sft.jsonl").exists()
 
 
 class _FakeApi:
@@ -314,7 +360,8 @@ class _FakeApi:
 def test_push_uploads_privately_with_a_card(tmp_path, monkeypatch):
     for name in ("sft.jsonl", "selected_trajectories.jsonl", "rl_excluded_ids.txt"):
         (tmp_path / name).write_text("")
-    (tmp_path / "stats.json").write_text(json.dumps({"selected": 7, "n_yes": 3, "n_no": 4}))
+    stats = {"selected": 7, "n_yes": 3, "n_no": 4, "max_brier": 0.15, "per_question": 1, "max_calls_per_turn": 2}
+    (tmp_path / "stats.json").write_text(json.dumps(stats))  # the keys main() writes, max_brier among them
     api = _FakeApi("t")
     monkeypatch.setenv("HF_TOKEN", "fixture-token")
     monkeypatch.setenv("HF_USER", "fixture-user")

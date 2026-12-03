@@ -23,37 +23,63 @@ from forecaster.schema import Doc, Question, Trajectory, read_jsonl
 logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://api.tokenfactory.nebius.com/v1"
-# The forecast-date seed of the questions dataset, so a capped run draws one fixed subset.
+# Fixed, so a capped run draws one subset and a resumed run extends it.
 SUBSET_SEED = 1234
 
 
-def _done(path: Path) -> set[tuple[str, int]]:
+def _done(path: Path, model: str) -> set[tuple[str, int]]:
+    """The (question, seed) pairs already in ``path``. A line cut off by a killed run is dropped from the file, so
+    the episode reruns and later appends start on a fresh line. Raises when ``path`` holds another model's episodes."""
     if not path.exists():
         return set()
-    return {(t.question_id, t.seed) for t in read_jsonl(path, Trajectory)}
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    rows = []
+    for i, line in enumerate(lines):
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            if i != len(lines) - 1:
+                raise
+            logger.warning("Dropping the truncated last line of %s", path)
+            path.write_text("".join(lines[:-1]), encoding="utf-8")
+    others = {r["model"] for r in rows} - {model}
+    if others:
+        raise ValueError(
+            f"{path} holds episodes of {sorted(others)}, not {model}: write each teacher to its own file."
+        )
+    return {(r["question_id"], r["seed"]) for r in rows}
 
 
 def _run_jobs(
-    path: Path, jobs: list[tuple[Question, int]], episode: Callable[[Question, int], Trajectory], concurrency: int
+    path: Path,
+    model: str,
+    jobs: list[tuple[Question, int]],
+    episode: Callable[[Question, int], Trajectory],
+    concurrency: int,
 ) -> tuple[int, int, int]:
     """Run the ``(question, seed)`` jobs not yet in ``path`` and append each finished episode to it. An episode the
-    endpoint failed is not written, so the next run retries it. Returns (written, skipped, errors)."""
-    done = _done(path)
+    endpoint failed is not written, so the next run retries it; on any exception or interrupt the queued episodes
+    are cancelled, not run. Returns (written, skipped, errors)."""
+    done = _done(path, model)
     todo = [(q, seed) for q, seed in jobs if (q.id, seed) not in done]
     written = errors = 0
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f, ThreadPoolExecutor(max_workers=concurrency) as pool:
-        futures = [pool.submit(episode, q, seed) for q, seed in todo]
-        for future in as_completed(futures):
-            t = future.result()
-            if t.finish == "error":
-                errors += 1
-                continue
-            f.write(json.dumps(dataclasses.asdict(t), ensure_ascii=False) + "\n")
-            f.flush()
-            written += 1
-            if written % 50 == 0:
-                logger.info("%s: %d/%d written, %d errors", path.name, written, len(todo), errors)
+    pool = ThreadPoolExecutor(max_workers=concurrency)
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            futures = [pool.submit(episode, q, seed) for q, seed in todo]
+            for future in as_completed(futures):
+                t = future.result()
+                if t.finish == "error":
+                    errors += 1
+                    continue
+                f.write(json.dumps(dataclasses.asdict(t), ensure_ascii=False) + "\n")
+                f.flush()
+                written += 1
+                if written % 50 == 0:
+                    logger.info("%s: %d/%d written, %d errors", path.name, written, len(todo), errors)
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
     return written, len(jobs) - len(todo), errors
 
 
@@ -89,6 +115,7 @@ def main(
     indexes = build_indexes(qs, read_jsonl(corpus, Doc))
     written, skipped, errors = _run_jobs(
         Path(out),
+        model,
         [(q, seed) for q in qs for seed in range(rollouts)],
         lambda q, seed: run_episode(client, model, q, indexes[q.id], seed, temperature=temperature),
         concurrency,
@@ -103,6 +130,7 @@ def main(
     if probe_out:
         stats["probe_written"], stats["probe_skipped"], stats["probe_errors"] = _run_jobs(
             Path(probe_out),
+            model,
             [(q, seed) for q in qs for seed in range(probe_rollouts)],
             lambda q, seed: run_episode(client, model, q, None, seed, temperature=temperature, search=False),
             concurrency,
