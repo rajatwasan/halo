@@ -3,6 +3,7 @@
 import hashlib
 import math
 import os
+import time
 from collections.abc import Iterator
 from datetime import timedelta
 
@@ -10,6 +11,21 @@ import requests
 
 from forecaster.data.corpus.dates import parse_published
 from forecaster.schema import Doc, Question
+
+RATE_LIMIT_ATTEMPTS = 4
+RATE_LIMIT_MAX_WAIT = 120.0
+
+
+def _retry_after(response) -> float:
+    """Seconds Firecrawl asks a rate-limited client to wait, from its JSON body or Retry-After header."""
+    try:
+        wait = float(response.json().get("retry_after_seconds"))
+    except (ValueError, TypeError, AttributeError):
+        try:
+            wait = float(response.headers.get("retry-after"))
+        except (ValueError, TypeError, AttributeError):
+            wait = 60.0
+    return min(max(wait, 1.0), RATE_LIMIT_MAX_WAIT)
 
 
 class CreditBudgetExceeded(RuntimeError):
@@ -100,15 +116,20 @@ class FirecrawlProvider:
         # Reserve before sending: even a timed-out request may have been billed.
         self.credits_used += reserved
         self.budget_exhausted = self.credits_used >= self.credit_cap
-        try:
-            response = self.session.post(
-                f"https://api.firecrawl.dev/v2/{operation}",
-                headers=self._headers,
-                json=payload,
-                timeout=60,
-            )
-        except requests.RequestException:
-            raise RuntimeError(f"Firecrawl {operation} request failed; reserved credits retained") from None
+        # A rate-limited request is refused unbilled, so it is retried under the one reservation.
+        for attempt in range(RATE_LIMIT_ATTEMPTS):
+            try:
+                response = self.session.post(
+                    f"https://api.firecrawl.dev/v2/{operation}",
+                    headers=self._headers,
+                    json=payload,
+                    timeout=60,
+                )
+            except requests.RequestException:
+                raise RuntimeError(f"Firecrawl {operation} request failed; reserved credits retained") from None
+            if response.status_code != 429 or attempt == RATE_LIMIT_ATTEMPTS - 1:
+                break
+            time.sleep(_retry_after(response))
         if not 200 <= response.status_code < 300:
             raise RuntimeError(f"Firecrawl {operation} returned HTTP {response.status_code}")
         try:
