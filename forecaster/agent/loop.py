@@ -4,8 +4,10 @@
 """
 
 import ast
+import contextlib
 import json
 import logging
+import warnings
 
 from forecaster.agent import tools
 from forecaster.agent.parse import parse_probability
@@ -23,26 +25,38 @@ from forecaster.schema import Question, Trajectory
 
 logger = logging.getLogger(__name__)
 
+# Halo's ``MALFORMED_LITERAL_ERRORS``: what parsing model-written arguments may raise.
+MALFORMED_LITERAL_ERRORS = (SyntaxError, ValueError, TypeError, MemoryError, RecursionError)
+TOOL_PARAMETERS = {t["function"]["name"]: list(t["function"]["parameters"]["properties"]) for t in TOOLS}
 
-def _parse_arguments(raw: str | None) -> dict:
+
+def _parse_arguments(raw: str) -> dict:
     """Arguments as Halo's ``NativeToolCall`` reads them: JSON, else a Python literal, else nothing."""
-    try:
-        arguments = json.loads(raw or "{}")
-    except json.JSONDecodeError:
+    with contextlib.suppress(*MALFORMED_LITERAL_ERRORS):
         try:
-            arguments = ast.literal_eval(raw.strip())
-        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
-            arguments = {}
-    return arguments if isinstance(arguments, dict) else {}
+            arguments = json.loads(raw or "{}")
+        except json.JSONDecodeError:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                arguments = ast.literal_eval(ast.parse(raw.lstrip(" \t"), mode="eval").body)
+        return arguments if isinstance(arguments, dict) else {}
+    return {}
 
 
-def _run_tool(name: str, raw_arguments: str | None, index: CorpusIndex | None) -> str:
+def _run_tool(name: str, raw_arguments: str, index: CorpusIndex | None) -> str:
     """The tool message for one call, worded as the RL environment's Halo tool registry words it."""
     handlers = {"search": tools.search, "read": tools.read} if index is not None else {}
     if name not in handlers:
-        return f"Error: Unknown tool '{name}'. Available tools: {', '.join(sorted(handlers)) or 'none'}"
-    key = "query" if name == "search" else "url"
-    value = _parse_arguments(raw_arguments).get(key)
+        return f"Error: Unknown tool '{name}'. Available tools: {', '.join(sorted(handlers))}"
+    declared = TOOL_PARAMETERS[name]
+    arguments = _parse_arguments(raw_arguments)
+    unknown = [k for k in arguments if k not in declared]
+    if unknown:
+        return (
+            f"Error: {name}: unknown argument {', '.join(map(repr, unknown))}; its arguments are {', '.join(declared)}"
+        )
+    (key,) = declared
+    value = arguments.get(key)
     if value is None:
         return f"Error: {name}: missing a required argument: {key!r}"
     if not isinstance(value, str | int | float):
@@ -53,10 +67,16 @@ def _run_tool(name: str, raw_arguments: str | None, index: CorpusIndex | None) -
         return f"Error: {e}"
 
 
+def _arguments_text(arguments) -> str:
+    """Tool-call arguments as the JSON text the API specifies, also when a client hands them over already parsed."""
+    return arguments if isinstance(arguments, str) else json.dumps(arguments, default=vars)
+
+
 def _assistant_message(message) -> dict:
     out = {"role": "assistant", "content": message.content or ""}
-    reasoning = getattr(message, "reasoning_content", None)
-    if reasoning:
+    # vLLM names the field ``reasoning``, SGLang and most hosted APIs ``reasoning_content``.
+    reasoning = getattr(message, "reasoning", None) or getattr(message, "reasoning_content", None)
+    if isinstance(reasoning, str) and reasoning:
         out["reasoning_content"] = reasoning
     tool_calls = getattr(message, "tool_calls", None)
     if tool_calls:
@@ -64,7 +84,7 @@ def _assistant_message(message) -> dict:
             {
                 "id": tc.id,
                 "type": "function",
-                "function": {"name": tc.function.name, "arguments": tc.function.arguments},
+                "function": {"name": tc.function.name or "", "arguments": _arguments_text(tc.function.arguments)},
             }
             for tc in tool_calls
         ]
@@ -103,7 +123,7 @@ def run_episode(
         if final and search:
             messages.append({"role": "user", "content": FINAL_TURN_PROMPT})
         try:
-            # Reasoning stays in the trajectory for distillation but is not replayed, as chat templates drop it.
+            # Reasoning stays in the trajectory for distillation but is not replayed to the endpoint.
             sent = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
             extra = {"tool_choice": "none"} if final and search else {}
             response = client.chat.completions.create(messages=sent, **request, **extra)
@@ -123,7 +143,9 @@ def run_episode(
         for tc in tool_calls:
             n_tool_calls += 1
             content = _run_tool(tc["function"]["name"], tc["function"]["arguments"], index if search else None)
-            messages.append({"role": "tool", "tool_call_id": tc["id"], "content": content})
+            messages.append(
+                {"role": "tool", "tool_call_id": tc["id"], "name": tc["function"]["name"], "content": content}
+            )
     return Trajectory(
         question_id=q.id,
         model=model,
