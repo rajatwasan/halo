@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -210,3 +211,64 @@ def test_builder_records_source_failure_and_does_not_upload(monkeypatch, tmp_pat
     report = json.loads((tmp_path / "report.json").read_text())
     assert report["failures"] == [{"source": "kalshi", "mode": "resolved", "error_type": "OSError"}]
     assert report["status"] == "incomplete"
+
+
+def test_builder_honors_explicit_as_of(questions, monkeypatch, tmp_path):
+    rows = [
+        replace(
+            questions[0],
+            id=f"future{category}",
+            title=f"future{category}",
+            category=category,
+            source="polymarket",
+            volume=1000,
+        )
+        for category in ["politics", "economy", "science", "sports"]
+    ]
+    for adapter in [build.polymarket, build.kalshi, build.manifold, build.metaculus]:
+        monkeypatch.setattr(adapter, "fetch_resolved", lambda *args: [])
+        monkeypatch.setattr(adapter, "fetch_open", lambda *args: [])
+    monkeypatch.setattr(build.polymarket, "fetch_resolved", lambda *args: rows)
+    build.main(str(tmp_path), date(2025, 6, 1), date(2026, 12, 17), as_of=date(2026, 1, 1))
+    assert json.loads((tmp_path / "report.json").read_text())["retained"] == 0
+
+
+def test_private_push_uploads_only_named_artifacts(monkeypatch, tmp_path):
+    calls = []
+
+    class FakeApi:
+        def __init__(self, token):
+            pass
+
+        def create_repo(self, **kwargs):
+            assert kwargs["private"] is True
+
+        def repo_info(self, *args, **kwargs):
+            return SimpleNamespace(private=True)
+
+        def upload_folder(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setenv("HF_TOKEN", "fixture-token")
+    monkeypatch.setenv("HF_USER", "fixture-user")
+    monkeypatch.setattr(build, "HfApi", FakeApi)
+    build.push_private(tmp_path)
+    assert set(calls[0]["allow_patterns"]) == {"train.jsonl", "val.jsonl", "test.jsonl", "fresh.jsonl", "report.json"}
+
+
+@pytest.mark.parametrize(
+    ("category", "expected"),
+    [
+        ("us-politics", "politics"),
+        ("elections", "politics"),
+        ("Economics", "economy"),
+        ("crypto-prices", "finance"),
+        ("football", "sports"),
+        ("artificial-intelligence", "technology"),
+        ("climate-science", "science"),
+        ("unknown", "other"),
+        ("random-community", "other"),
+    ],
+)
+def test_category_taxonomy_prevents_subcategory_cap_evasion(category, expected):
+    assert build.normalize_category(category) == expected

@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import random
+import re
 from collections import Counter, defaultdict
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime
@@ -22,6 +23,34 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 SPLITS = ("train", "val", "test", "fresh")
+CATEGORY_TOKENS = (
+    (
+        "politics",
+        frozenset(
+            {"politics", "elections", "election", "government", "geopolitics", "president", "congress", "war", "world"}
+        ),
+    ),
+    ("economy", frozenset({"economy", "economics", "economic", "inflation", "gdp", "fed", "rates", "unemployment"})),
+    (
+        "finance",
+        frozenset({"finance", "financial", "crypto", "cryptocurrency", "bitcoin", "stocks", "markets", "business"}),
+    ),
+    (
+        "sports",
+        frozenset(
+            {"sports", "sport", "football", "soccer", "basketball", "baseball", "tennis", "hockey", "nfl", "nba"}
+        ),
+    ),
+    ("technology", frozenset({"technology", "tech", "ai", "artificial", "intelligence", "computing", "software"})),
+    ("science", frozenset({"science", "climate", "weather", "health", "medicine", "space", "biology", "physics"})),
+    ("entertainment", frozenset({"entertainment", "culture", "movies", "music", "awards", "oscars", "television"})),
+)
+
+
+def normalize_category(category: str) -> str:
+    """Map platform subcategories to broad domains before enforcing the cap."""
+    tokens = set(re.findall(r"[a-z0-9]+", category.lower()))
+    return next((name for name, aliases in CATEGORY_TOKENS if tokens & aliases), "other")
 
 
 def split_for_date(resolved: date) -> str | None:
@@ -85,7 +114,7 @@ def prepare_questions(
             continue
         if q.volume is None or not math.isfinite(q.volume) or q.volume < threshold:
             continue
-        eligible.append(replace(q, split=split))
+        eligible.append(replace(q, split=split, category=normalize_category(q.category)))
     # Keep the earliest resolution so later duplicates cannot enter held-out splits.
     representatives = {}
     for q in sorted(assign_groups(eligible), key=lambda q: (q.resolve_date, q.id)):
@@ -117,7 +146,7 @@ def push_private(out_dir: Path) -> None:
         repo_id=repo_id,
         repo_type="dataset",
         folder_path=str(out_dir),
-        allow_patterns=["*.jsonl", "report.json"],
+        allow_patterns=[f"{split}.jsonl" for split in SPLITS] + ["report.json"],
         commit_message="Update date-bounded forecaster questions",
     )
 
@@ -155,7 +184,9 @@ def main(
                 failure = {"source": name, "mode": mode, "error_type": type(error).__name__}
                 failures.append(failure)
                 logger.error("Source unavailable: %s %s (%s)", name, mode, type(error).__name__)
-    questions = prepare_questions(fetched, min_volume=min_volume, min_forecasters=min_forecasters, limits=limits)
+    questions = prepare_questions(
+        fetched, min_volume=min_volume, min_forecasters=min_forecasters, limits=limits, as_of=as_of
+    )
     report = {
         "since": since.isoformat(),
         "until": until.isoformat(),
@@ -181,6 +212,10 @@ def main(
             "categories": dict(Counter(q.category for q in rows)),
         }
         report["samples"][split] = [asdict(q) for q in random.Random(1234).sample(rows, min(10, len(rows)))]
+    report["targets"] = {"train": 3000, "val": 300, "test": 500, "fresh": 100}
+    report["targets_met"] = all(
+        report["splits"][split]["n"] >= minimum for split, minimum in report["targets"].items()
+    )
     report["status"] = "incomplete" if failures else "complete"
     (output / "report.json").write_text(json.dumps(report, default=str, indent=2) + "\n", encoding="utf-8")
     logger.info("Counts per split: %s", {split: report["splits"][split]["n"] for split in SPLITS})
