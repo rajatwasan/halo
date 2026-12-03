@@ -1,0 +1,140 @@
+{
+  "workstream": "WS1",
+  "branch": "ws/ws1",
+  "base_commit": "93b34af07d9a27d214193c323a89dff68c003d1c",
+  "implementation_commit": "2355c852ebed4133f87197331fb99f7c70a6bdb9",
+  "validation": {
+    "test_command": "PYTHONPATH=/tmp/ws1-tools:. python3 -m pytest forecaster/tests -q",
+    "tests_passed": 113,
+    "ruff_check": "passed",
+    "ruff_format_check": "passed",
+    "python": "3.12.14",
+    "api_fixtures": "synthetic; live API recordings blocked",
+    "test_first": {
+      "initial": "ModuleNotFoundError before implementation",
+      "regressions": "Future snapshot, explicit as-of, upload allowlist, taxonomy, archived candles, and community validation tests failed before their fixes"
+    }
+  },
+  "real_run": {
+    "command": "python3 -m forecaster.data.questions.build --out data/questions --since 2025-06-01 --until 2026-12-17",
+    "exit_code": 1,
+    "report": {
+      "since": "2025-06-01",
+      "until": "2026-12-17",
+      "seed": 1234,
+      "as_of": "2026-12-03",
+      "captured_at": "2026-12-03T01:53:50.051486+00:00",
+      "min_volume": 100,
+      "min_forecasters": 20,
+      "limits": {
+        "train": 5000,
+        "val": 300,
+        "test": 500
+      },
+      "sources": {
+        "polymarket": {},
+        "kalshi": {},
+        "metaculus": {},
+        "manifold": {}
+      },
+      "failures": [
+        {
+          "source": "polymarket",
+          "mode": "resolved",
+          "error_type": "URLError"
+        },
+        {
+          "source": "polymarket",
+          "mode": "open",
+          "error_type": "URLError"
+        },
+        {
+          "source": "kalshi",
+          "mode": "resolved",
+          "error_type": "URLError"
+        },
+        {
+          "source": "kalshi",
+          "mode": "open",
+          "error_type": "URLError"
+        },
+        {
+          "source": "metaculus",
+          "mode": "resolved",
+          "error_type": "URLError"
+        },
+        {
+          "source": "metaculus",
+          "mode": "open",
+          "error_type": "URLError"
+        },
+        {
+          "source": "manifold",
+          "mode": "resolved",
+          "error_type": "URLError"
+        },
+        {
+          "source": "manifold",
+          "mode": "open",
+          "error_type": "URLError"
+        }
+      ],
+      "fetched": 0,
+      "retained": 0,
+      "splits": {
+        "train": {
+          "n": 0,
+          "sources": {},
+          "categories": {}
+        },
+        "val": {
+          "n": 0,
+          "sources": {},
+          "categories": {}
+        },
+        "test": {
+          "n": 0,
+          "sources": {},
+          "categories": {}
+        },
+        "fresh": {
+          "n": 0,
+          "sources": {},
+          "categories": {}
+        }
+      },
+      "samples": {
+        "train": [],
+        "val": [],
+        "test": [],
+        "fresh": []
+      },
+      "targets": {
+        "train": 3000,
+        "val": 300,
+        "test": 500,
+        "fresh": 100
+      },
+      "targets_met": false,
+      "status": "incomplete"
+    }
+  },
+  "blocker": {
+    "cause": "Cloud proxy denied public API requests; runtime policy has no custom host grants. Network change request rejected because published configuration disallows requested hosts.",
+    "owner_action": "Permit the listed API hosts in the published Cloud environment network policy and apply to this running task; then rerun the build and replace this failed-run evidence with source counts and ten random samples per split.",
+    "required_hosts": [
+      "gamma-api.polymarket.com",
+      "clob.polymarket.com",
+      "api.elections.kalshi.com",
+      "www.metaculus.com",
+      "api.manifold.markets"
+    ]
+  },
+  "remaining": [
+    "Capture real API fixtures",
+    "Validate adapters against live payloads and endpoint availability",
+    "Reach roughly 3000-5000 train, 300 val, 500 test and at least 100 fresh questions",
+    "Include real split/source counts and ten random samples per split in the PR"
+  ],
+  "uploads_performed": false
+}
