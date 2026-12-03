@@ -87,13 +87,30 @@ def rl_excluded(teacher: set[str], base: set[str] | None) -> set[str]:
     return set(teacher) if base is None else teacher & base
 
 
-def select(trajs: list[Trajectory], max_brier: float = 0.15, per_question: int = 1) -> list[Trajectory]:
-    """Valid answers backed by at least one tool call with Brier at most ``max_brier``; the ``per_question`` best
-    of each question; then the majority outcome cut to its best-scored trajectories until YES and NO counts differ
+def _max_calls_per_turn(t: Trajectory) -> int:
+    return max((len(m.get("tool_calls") or []) for m in t.messages if m["role"] == "assistant"), default=0)
+
+
+def _rank(t: Trajectory) -> tuple[float, int]:
+    return t.brier, t.seed
+
+
+def select(
+    trajs: list[Trajectory], max_brier: float = 0.15, per_question: int = 1, max_calls_per_turn: int | None = 2
+) -> list[Trajectory]:
+    """Valid answers backed by at least one tool call with Brier at most ``max_brier`` and no turn calling more
+    than ``max_calls_per_turn`` tools (the RL environment's ``max_tool_calls_per_turn``: it drops the extras; ``None``
+    for no cap); the ``per_question`` best of each question; then the majority outcome cut to its best-scored trajectories until YES and NO counts differ
     by at most 10% of the total. Order: by question id, then Brier."""
     by_question: dict[str, list[Trajectory]] = defaultdict(list)
     for t in trajs:
-        if t.finish == "answer" and t.brier is not None and t.n_tool_calls > 0 and t.brier <= max_brier:
+        if (
+            t.finish == "answer"
+            and t.brier is not None
+            and t.n_tool_calls > 0
+            and t.brier <= max_brier
+            and (max_calls_per_turn is None or _max_calls_per_turn(t) <= max_calls_per_turn)
+        ):
             by_question[t.question_id].append(t)
     kept = [t for qid in sorted(by_question) for t in sorted(by_question[qid], key=_rank)[:per_question]]
 
@@ -103,10 +120,6 @@ def select(trajs: list[Trajectory], max_brier: float = 0.15, per_question: int =
     # The largest majority m with m - n <= 0.1 (m + n), i.e. 9m <= 11n.
     keep = {id(t) for t in minority + majority[: 11 * len(minority) // 9]}
     return [t for t in kept if id(t) in keep]
-
-
-def _rank(t: Trajectory) -> tuple[float, int]:
-    return t.brier, t.seed
 
 
 def _sft_message(message: dict, last: bool) -> dict:
@@ -145,6 +158,7 @@ def main(
     base_probe: str | None = None,
     max_brier: float = 0.15,
     per_question: int = 1,
+    max_calls_per_turn: int | None = 2,
     recall_outcome_margin: float = RECALL_OUTCOME_MARGIN,
     recall_market_gap: float = RECALL_MARKET_GAP,
 ) -> dict:
@@ -169,7 +183,7 @@ def main(
             read_jsonl(base_probe, Trajectory), market, recall_outcome_margin, recall_market_gap
         )
 
-    kept = select([t for t in trajs if t.question_id not in recalled], max_brier, per_question)
+    kept = select([t for t in trajs if t.question_id not in recalled], max_brier, per_question, max_calls_per_turn)
     rows = export_rows(kept)
     out_dir = Path(out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -194,6 +208,7 @@ def main(
         "mean_tool_calls_selected": sum(t.n_tool_calls for t in kept) / len(kept) if kept else None,
         "max_brier": max_brier,
         "per_question": per_question,
+        "max_calls_per_turn": max_calls_per_turn,
     }
     (out_dir / "stats.json").write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
     return stats
@@ -233,6 +248,7 @@ def cli(argv: list[str] | None = None) -> dict:
     parser.add_argument("--base-probe", help="The base model's no-search recall-probe trajectories (for the RL pool).")
     parser.add_argument("--max-brier", type=float, default=0.15)
     parser.add_argument("--per-question", type=int, default=1)
+    parser.add_argument("--max-calls-per-turn", type=int, default=2, help="The RL env's max_tool_calls_per_turn.")
     parser.add_argument("--recall-outcome-margin", type=float, default=RECALL_OUTCOME_MARGIN)
     parser.add_argument("--recall-market-gap", type=float, default=RECALL_MARKET_GAP)
     parser.add_argument("--push", action="store_true", help="Upload to the private $HF_USER/" + HUB_DATASET)

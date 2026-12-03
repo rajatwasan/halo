@@ -127,6 +127,28 @@ def test_select_drops_no_evidence():
     assert _ids(kept) == ["b"]
 
 
+def _with_turns(t, calls_per_turn):
+    t.messages = [{"role": "system", "content": ""}, {"role": "user", "content": ""}]
+    for n in calls_per_turn:
+        calls = [
+            {"id": f"c{i}", "type": "function", "function": {"name": "search", "arguments": "{}"}} for i in range(n)
+        ]
+        t.messages.append({"role": "assistant", "content": "", "tool_calls": calls})
+        t.messages += [{"role": "tool", "tool_call_id": f"c{i}", "name": "search", "content": ""} for i in range(n)]
+    t.messages.append({"role": "assistant", "content": "<probability>0.9</probability>"})
+    t.n_tool_calls = sum(calls_per_turn)
+    return t
+
+
+def test_select_drops_turns_over_the_rl_call_cap():
+    # The RL environment runs at most max_tool_calls_per_turn calls and drops the rest; SFT must not teach more.
+    within, over = _with_turns(_traj("a", 1, 0.9), [2, 1, 2]), _with_turns(_traj("b", 1, 0.9), [2, 3])
+    trajs = [within, over, _traj("a~", 0, 0.1), _traj("b~", 0, 0.1)]
+    assert _ids(select(trajs)) == ["a"]
+    assert _ids(select(trajs, max_calls_per_turn=3)) == ["a", "b"]
+    assert _ids(select(trajs, max_calls_per_turn=None)) == ["a", "b"]
+
+
 def test_recall_probe_flags_known_questions():
     market = {"known": 0.3, "near_market": 0.8, "wrong": 0.3}
     probes = [
