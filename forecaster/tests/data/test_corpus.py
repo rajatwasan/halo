@@ -6,6 +6,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from forecaster.data.corpus import build
 from forecaster.schema import Doc, read_jsonl, write_jsonl
@@ -134,3 +135,56 @@ def test_existing_output_not_overwritten(pipeline):
     with pytest.raises(FileExistsError):
         build.main(str(source), str(output), "firecrawl")
     assert output.read_text() == "existing evidence\n"
+
+
+def test_full_pipeline_with_mocked_http(monkeypatch, tmp_path, questions):
+    question = next(q for q in questions if q.split == "test")
+    source, output = tmp_path / "questions.jsonl", tmp_path / "corpus.jsonl"
+    write_jsonl(source, [question])
+    monkeypatch.setenv("NEBIUS_BASE_URL", "https://query.example/v1")
+    monkeypatch.setenv("NEBIUS_API_KEY", "synthetic-query-key")
+    monkeypatch.setenv("QUERY_MODEL", "synthetic-model")
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "synthetic-search-key")
+    monkeypatch.setenv("FIRECRAWL_CREDIT_CAP", "7")
+
+    def post(session, url, **kwargs):
+        payload_in = kwargs["json"]
+        if url.endswith("chat/completions"):
+            if "Generate diverse" in payload_in["messages"][0]["content"]:
+                content = '["background"]'
+            else:
+                documents = json.loads(payload_in["messages"][1]["content"])["documents"]
+                content = json.dumps(
+                    [
+                        {"doc_id": doc["doc_id"], "reveals_outcome": doc["title"] == "Leaked", "reason": doc["title"]}
+                        for doc in documents
+                    ]
+                )
+            payload = {"choices": [{"message": {"content": content}}]}
+        elif url.endswith("search"):
+            payload = {"success": True, "data": {"web": [{"url": f"https://news.example/{i}"} for i in range(5)]}}
+        else:
+            index = int(payload_in["url"].rsplit("/", 1)[1])
+            payload = {
+                "success": True,
+                "data": {
+                    "markdown": "Evidence about the event.",
+                    "metadata": {
+                        "datePublished": (question.forecast_date - timedelta(days=1)).isoformat(),
+                        "title": "Leaked" if index == 4 else "Safe",
+                    },
+                },
+            }
+        return MagicMock(status_code=200, json=lambda: payload)
+
+    monkeypatch.setattr(requests.Session, "post", post)
+    build.main(str(source), str(output), "firecrawl", queries_per_q=1)
+    docs = read_jsonl(output, Doc)
+    assert len(docs) == 4
+    assert all(doc.published_date < question.forecast_date for doc in docs)
+    stats = json.loads(output.with_suffix(".stats.json").read_text())
+    assert stats["credits_used"] == 7
+    assert stats["audited_docs"] == 5
+    assert stats["audit_dropped"] == 1
+    assert len(stats["audited_examples"]) == 5
+    assert stats["empty_corpus_pct"] == 0
