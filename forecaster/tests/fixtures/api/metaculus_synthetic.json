@@ -1,0 +1,16 @@
+{
+  "fixture_kind": "hand-made API-shaped cases; not a recorded HTTP response",
+  "post": {
+    "id": 123, "title": "Will the city approve the transit plan?", "nr_forecasters": 100,
+    "question": {
+      "id": 456, "type": "binary", "resolution": "yes", "open_time": "2025-06-01T00:00:00Z",
+      "scheduled_close_time": "2025-07-01T00:00:00Z", "actual_resolve_time": "2025-07-02T00:00:00Z",
+      "resolution_criteria": "YES if the council approves the plan.", "description": "A city transport vote.",
+      "aggregations": {"recency_weighted": {"history": [
+        {"start_time": 1748822400, "centers": [0.4]},
+        {"start_time": 1749945600, "centers": [0.62]},
+        {"start_time": 1751241600, "centers": [1.0]}
+      ]}}
+    }
+  }
+}
