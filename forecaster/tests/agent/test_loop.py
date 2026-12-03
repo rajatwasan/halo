@@ -1,5 +1,6 @@
 import json
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
@@ -160,11 +161,15 @@ def test_loop_default_max_turns(fed):
     ("call", "expected"),
     [
         (tool_call("search", "{not json"), "Error: search: missing a required argument: 'query'"),
-        (tool_call("search", {"q": "fed"}), "Error: search: missing a required argument: 'query'"),
+        (tool_call("search", {"q": "fed"}), "Error: search: unknown argument 'q'; its arguments are query"),
         (tool_call("search", "[1, 2]"), "Error: search: missing a required argument: 'query'"),
         (tool_call("search", {"query": ["fed"]}), "Error: search: query must be a string, got list"),
         (tool_call("read", {"url": 7}), "Error: no document at '7'; read takes a url returned by search"),
         (tool_call("browse", {"url": "x"}), "Error: Unknown tool 'browse'. Available tools: read, search"),
+        (tool_call("search", {"query": "x", "k": 5}), "Error: search: unknown argument 'k'; its arguments are query"),
+        (tool_call("search", "1" * 5000), "Error: search: missing a required argument: 'query'"),
+        (tool_call("search", "[" * 50_000), "Error: search: missing a required argument: 'query'"),
+        (tool_call("search", "  \n {'query': 'fed'}"), "Error: search: missing a required argument: 'query'"),
     ],
 )
 def test_loop_malformed_tool_args_returns_tool_error(fed, call, expected):
@@ -229,7 +234,7 @@ def test_no_search_ablation_refuses_stray_tool_calls(fed):
         [turn(tool_calls=[tool_call("search", {"query": "fed"})]), turn("<probability>0.25</probability>")]
     )
     traj = run_episode(client, "m", q, None, seed=0, search=False)
-    assert _tool_messages(traj)[0]["content"] == "Error: Unknown tool 'search'. Available tools: none"
+    assert _tool_messages(traj)[0]["content"] == "Error: Unknown tool 'search'. Available tools: "
     assert traj.probability == 0.25
 
 
@@ -260,3 +265,33 @@ def test_loop_final_turn_answer_beside_a_tool_call_counts(fed):
     )
     traj = run_episode(client, "m", q, index, seed=0, max_turns=2)
     assert traj.finish == "answer" and traj.probability == 0.35 and traj.n_tool_calls == 1
+
+
+def test_loop_takes_already_parsed_arguments(fed):
+    q, index = fed
+    call = tool_call("search", "{}")
+    call.function.arguments = SimpleNamespace(query="fed rate")
+    traj = run_episode(
+        ScriptedClient([turn(tool_calls=[call]), turn("<probability>0.4</probability>")]), "m", q, index, 0
+    )
+    assert _tool_messages(traj)[0]["content"] == tools.search(index, "fed rate")
+
+
+def test_loop_tool_messages_carry_the_tool_name(fed):
+    q, index = fed
+    nameless = tool_call("search", {"query": "fed"})
+    nameless.function.name = None
+    client = ScriptedClient(
+        [turn(tool_calls=[tool_call("search", {"query": "fed"}), nameless]), turn("<probability>0.4</probability>")]
+    )
+    first, second = _tool_messages(run_episode(client, "m", q, index, seed=0))
+    assert first["name"] == "search"
+    assert second["content"] == "Error: Unknown tool ''. Available tools: read, search"
+
+
+def test_loop_reads_vllm_reasoning_field(fed):
+    q, index = fed
+    message = turn("<probability>0.2</probability>")
+    message.choices[0].message.reasoning = "vLLM names it reasoning."
+    traj = run_episode(ScriptedClient([message]), "m", q, index, seed=0)
+    assert traj.messages[-1]["reasoning_content"] == "vLLM names it reasoning."

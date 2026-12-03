@@ -36,6 +36,11 @@ def _utc_date(value) -> date | None:
     return parsed.astimezone(UTC).date() if parsed.tzinfo else None
 
 
+def _list(value) -> list:
+    """Gamma sends list fields as JSON text; accept them parsed too."""
+    return json.loads(value) if isinstance(value, str) else list(value or [])
+
+
 def _float(value) -> float | None:
     try:
         return float(value)
@@ -84,12 +89,12 @@ def _question(*, source, market_id, title, criteria, opened, closes, resolves, p
 
 def polymarket_question(market: dict, today: date) -> Question:
     """The open YES/NO Gamma ``market`` as a question; raises ``ValueError`` on any other market."""
-    outcomes = [str(o).strip().lower() for o in json.loads(market.get("outcomes") or "[]")]
+    outcomes = [str(o).strip().lower() for o in _list(market.get("outcomes"))]
     if sorted(outcomes) != ["no", "yes"]:
         raise ValueError(f"Polymarket market {market.get('slug')} is not YES/NO: outcomes {outcomes}")
     if market.get("closed") is not False or market.get("umaResolutionStatus") in ("resolved", "cancelled", "annulled"):
         raise ValueError(f"Polymarket market {market.get('slug')} is closed or resolved")
-    prices = json.loads(market.get("outcomePrices") or "[]")
+    prices = _list(market.get("outcomePrices"))
     price = _float(prices[outcomes.index("yes")]) if len(prices) == 2 else None
     closes = _utc_date(market.get("endDate"))
     return _question(
@@ -114,10 +119,10 @@ def kalshi_question(market: dict, today: date, category: str | None = None) -> Q
         raise ValueError(f"Kalshi market {market.get('ticker')} is {market.get('market_type')}, not binary")
     if market.get("status") not in ("open", "active") or market.get("result"):
         raise ValueError(f"Kalshi market {market.get('ticker')} is {market.get('status')}, not open")
-    title = market.get("title", "")
-    yes = market.get("yes_sub_title", "")
+    title = market.get("title") or ""
+    yes = market.get("yes_sub_title") or ""
     if yes and yes.lower() not in title.lower() and yes.lower() not in ("yes", "no"):
-        title = f"{title}: {yes}"
+        title = f"{title}: {yes}" if title else yes
     return _question(
         source="kalshi",
         market_id=market["ticker"],
@@ -150,7 +155,8 @@ def fetch_open_question(url: str, today: date) -> tuple[Question, dict]:
             events = _get_json(f"{POLYMARKET_API}/events", {"slug": ref})
             if not events:
                 raise NotFound(f"Polymarket has no market or event with slug {ref!r}")
-            found = [_only_market(events[0].get("markets", []), f"Polymarket event {ref!r}", "slug")]
+            open_markets = [m for m in events[0].get("markets", []) if m.get("closed") is False]
+            found = [_only_market(open_markets, f"Polymarket event {ref!r}", "slug")]
         market = found[0]
         return polymarket_question(market, today), market
     try:

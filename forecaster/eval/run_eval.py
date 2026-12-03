@@ -78,6 +78,8 @@ def main(
 
     ``client`` defaults to a ``ChatEndpoint`` on ``base_url`` keyed by the env var ``api_key_env``.
     """
+    if not seeds:
+        raise ValueError("Pass at least one seed.")
     qs = read_jsonl(questions, Question)
     indexes = build_indexes(qs, read_jsonl(corpus, Doc))
     if client is None:

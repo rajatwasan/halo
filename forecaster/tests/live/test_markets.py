@@ -137,3 +137,20 @@ def test_fetch_open_question_from_kalshi_event_ticker(monkeypatch):
     q, raw = fetch_open_question("https://kalshi.com/markets/kxfeddecision/x/kxfeddecision-26dec", TODAY)
     assert q.id == "kalshi:KXFEDDECISION-26DEC-H0" and q.category == "economics"
     assert json.dumps(raw)
+
+
+def test_fetch_open_question_ignores_closed_markets_of_an_event(monkeypatch):
+    closed = POLY | {"slug": "fed-25-bps-december", "id": "2", "closed": True}
+    monkeypatch.setattr(
+        markets, "_get_json", lambda url, params: [] if url.endswith("/markets") else [{"markets": [closed, POLY]}]
+    )
+    q, _ = fetch_open_question("https://polymarket.com/event/fed-decision", TODAY)
+    assert q.id == "polymarket:3215005"
+
+
+def test_market_parsing_tolerates_missing_title_and_parsed_lists():
+    assert kalshi_question(KALSHI | {"title": None}, TODAY).title == "Hold"
+    assert (
+        polymarket_question(POLY | {"outcomes": ["Yes", "No"], "outcomePrices": ["0.2", "0.8"]}, TODAY).market_prob
+        == 0.2
+    )

@@ -220,6 +220,7 @@ def test_firecrawl_skips_a_page_it_cannot_scrape(question, status):
     docs = list(provider.fetch(question, ["one"]))
     assert [d.url for d in docs] == ["https://news.example/story"]
     assert provider.credits_used == 4
+    assert provider.pages_unavailable == 1
 
 
 @pytest.mark.parametrize("status", [401, 402])

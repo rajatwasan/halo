@@ -1,6 +1,7 @@
 """Date-bounded Firecrawl search and scrape with a per-run credit ceiling."""
 
 import hashlib
+import logging
 import math
 import os
 import time
@@ -12,8 +13,12 @@ import requests
 from forecaster.data.corpus.dates import parse_published
 from forecaster.schema import Doc, Question
 
+logger = logging.getLogger(__name__)
+
 RATE_LIMIT_ATTEMPTS = 4
 RATE_LIMIT_MAX_WAIT = 120.0
+# Statuses that condemn the account or request shape, not the page: they stop the build.
+ACCOUNT_STATUS = frozenset({400, 401, 402, 429})
 
 
 def _retry_after(response) -> float:
@@ -36,10 +41,6 @@ class PageUnavailable(RuntimeError):
     """Firecrawl could not scrape one page (blocked site, missing page, upstream failure); the corpus skips it."""
 
 
-# Statuses that condemn the account or request shape, not the page: they stop the build.
-ACCOUNT_STATUS = frozenset({400, 401, 402, 429})
-
-
 class FirecrawlProvider:
     def __init__(self, api_key: str, credit_cap: int = 2000, session=None):
         if not api_key:
@@ -49,6 +50,7 @@ class FirecrawlProvider:
         self.credit_cap = credit_cap
         self.credits_used = 0
         self.budget_exhausted = False
+        self.pages_unavailable = 0
         self.session = session if session is not None else requests.Session()
         self._headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
@@ -90,7 +92,9 @@ class FirecrawlProvider:
                         {"url": url, "formats": ["markdown", "rawHtml"], "onlyMainContent": True, "proxy": "basic"},
                         reserved=1,
                     ).get("data", {})
-                except PageUnavailable:
+                except PageUnavailable as e:
+                    self.pages_unavailable += 1
+                    logger.warning("Skipping %s: %s (%d pages skipped so far)", url, e, self.pages_unavailable)
                     continue
                 if not isinstance(scraped, dict):
                     raise RuntimeError("Firecrawl scrape returned an invalid document")

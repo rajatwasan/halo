@@ -9,6 +9,8 @@ import requests
 
 from forecaster.schema import Doc, Question
 
+_FENCE = re.compile(r"\A\s*```(?:json)?\s*\n(.*?)\n\s*```\s*\Z", re.DOTALL | re.IGNORECASE)
+
 
 class QueryError(RuntimeError):
     """The query endpoint or its response cannot be used safely."""
@@ -25,9 +27,6 @@ def _question_payload(question: Question) -> dict:
         "forecast_date": question.forecast_date.isoformat(),
         "close_date": question.close_date.isoformat(),
     }
-
-
-_FENCE = re.compile(r"\A\s*```(?:json)?\s*\n(.*?)\n\s*```\s*\Z", re.DOTALL | re.IGNORECASE)
 
 
 def _unfenced(content: str) -> str:

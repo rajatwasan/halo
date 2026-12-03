@@ -44,12 +44,12 @@ def forecast_question(
 
     The snapshot keeps every collected doc: replaying it through ``CorpusIndex`` applies the same date guard.
     """
-    index = CorpusIndex(docs, cutoff=q.forecast_date)
-    traj = run_episode(client, model, q, index, seed)
-
     relative = Path(q.id.replace(":", "_").replace("/", "_")) / now.strftime("%Y%m%dT%H%M%SZ")
     snapshot = Path(out) / relative
+    # Claimed before the paid run, so a clash fails before it rather than losing its result.
     snapshot.mkdir(parents=True, exist_ok=False)
+    index = CorpusIndex(docs, cutoff=q.forecast_date)
+    traj = run_episode(client, model, q, index, seed)
     write_jsonl(snapshot / "question.jsonl", [q])
     write_jsonl(snapshot / "corpus.jsonl", docs)
     write_jsonl(snapshot / "trajectory.jsonl", [traj])

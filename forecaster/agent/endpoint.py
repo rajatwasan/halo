@@ -4,6 +4,7 @@ It answers ``chat.completions.create(**kwargs)`` with the response JSON as neste
 OpenAI SDK returns, so the eval and live paths install nothing beyond the Halo image.
 """
 
+import http.client
 import json
 import logging
 import time
@@ -25,6 +26,8 @@ class ChatEndpoint:
         max_attempts: int = 6,
         backoff: float = 2.0,
     ):
+        if max_attempts < 1:
+            raise ValueError(f"max_attempts must be at least 1, got {max_attempts}")
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._headers = {"Content-Type": "application/json"}
         if api_key:
@@ -35,7 +38,8 @@ class ChatEndpoint:
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
 
     def _create(self, **kwargs) -> SimpleNamespace:
-        """POST ``kwargs`` as the request body; retry rate limits, server errors and dropped connections, then raise."""
+        """POST ``kwargs`` as the request body; retry rate limits, server errors, dropped connections and truncated
+        bodies, then raise."""
         body = json.dumps(kwargs).encode()
         attempt = 0
         while True:
@@ -49,7 +53,13 @@ class ChatEndpoint:
                 if e.code not in RETRY_STATUS or attempt == self._max_attempts:
                     raise RuntimeError(f"{self._url} answered HTTP {e.code}: {detail}") from e
                 logger.warning("HTTP %d from %s (attempt %d): %s", e.code, self._url, attempt, detail)
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            except (
+                urllib.error.URLError,
+                http.client.HTTPException,
+                json.JSONDecodeError,
+                TimeoutError,
+                ConnectionError,
+            ) as e:
                 if attempt == self._max_attempts:
                     raise
                 logger.warning("Request to %s failed (attempt %d): %r", self._url, attempt, e)

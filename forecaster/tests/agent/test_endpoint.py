@@ -83,3 +83,8 @@ def test_endpoint_gives_up_after_max_attempts(server):
     with pytest.raises(RuntimeError, match="HTTP 503"):
         ChatEndpoint(server["url"], max_attempts=3, backoff=0).chat.completions.create(model="m", messages=[])
     assert len(server["requests"]) == 3
+
+
+def test_endpoint_refuses_zero_attempts():
+    with pytest.raises(ValueError):
+        ChatEndpoint("http://localhost/v1", max_attempts=0)

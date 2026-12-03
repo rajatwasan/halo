@@ -1,6 +1,8 @@
 import json
 from datetime import UTC, date, datetime
 
+import pytest
+
 from forecaster.live import forecast
 from forecaster.live.markets import polymarket_question
 from forecaster.schema import Doc, Question, Trajectory, read_jsonl
@@ -87,3 +89,12 @@ def test_main_wires_market_corpus_and_loop(tmp_path, monkeypatch):
     assert collected == [(TODAY, forecast.DEFAULT_QUERIES, forecast.DEFAULT_MAX_DOCS)]
     assert traj.probability == 0.04
     assert (tmp_path / "forecasts.jsonl").exists()
+
+
+def test_forecast_question_refuses_a_taken_snapshot_before_running(tmp_path):
+    q = polymarket_question(POLY, TODAY)
+    forecast.forecast_question(q, POLY, [], _client(), "m", 0, str(tmp_path), now=NOW)
+    client = _client()
+    with pytest.raises(FileExistsError):
+        forecast.forecast_question(q, POLY, [], client, "m", 0, str(tmp_path), now=NOW)
+    assert client.requests == []
