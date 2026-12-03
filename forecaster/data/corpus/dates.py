@@ -19,7 +19,18 @@ PUBLICATION_KEYS = frozenset(
         "seendate",
     }
 )
-MODIFICATION_KEYS = frozenset({"datemodified", "modifiedtime", "modifieddate", "articlemodifiedtime", "lastmodified"})
+MODIFICATION_KEYS = frozenset(
+    {
+        "datemodified",
+        "modifiedtime",
+        "modifieddate",
+        "articlemodifiedtime",
+        "lastmodified",
+        "ogupdatedtime",
+        "dctermsmodified",
+        "dcmodified",
+    }
+)
 
 
 def _collect_dates(value: object, publication: list, modification: list) -> None:
@@ -47,11 +58,12 @@ class _ArticleDates(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
-        if tag == "meta":
-            key = attributes.get("property") or attributes.get("name") or attributes.get("itemprop")
-            if key:
-                _collect_dates({key: attributes.get("content")}, self.publication, self.modification)
-        elif tag == "script" and attributes.get("type", "").lower() == "application/ld+json":
+        for name in ("property", "name", "itemprop"):
+            if attributes.get(name):
+                value = attributes.get("datetime") or attributes.get("content")
+                for key in attributes[name].split():
+                    _collect_dates({key: value}, self.publication, self.modification)
+        if tag == "script" and attributes.get("type", "").lower() == "application/ld+json":
             self.json_parts = []
 
     def handle_data(self, data):

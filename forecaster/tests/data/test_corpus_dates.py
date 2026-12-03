@@ -54,3 +54,21 @@ def test_parse_published_drops_conflicting_malformed_signal():
 def test_parse_published_ignores_unrelated_jsonld_dates():
     html = '<script type="application/ld+json">{"startDate":"2026-03-01"}</script>'
     assert parse_published({}, html) is None
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<time itemprop="dateModified" datetime="2026-03-02T12:00:00Z">Updated</time>',
+        '<span itemprop="dateModified" content="2026-03-02T12:00:00Z">Updated</span>',
+        '<meta property="og:updated_time" content="2026-03-02T12:00:00Z">',
+        '<meta name="dcterms.modified" content="2026-03-02T12:00:00Z">',
+    ],
+)
+def test_standard_update_metadata_guards_old_publication(html):
+    assert parse_published({"seendate": "20260228T120000Z"}, html) == date(2026, 3, 2)
+
+
+def test_microdata_publication_is_recognized():
+    html = '<time itemprop="datePublished" datetime="2026-02-28T23:30:00-03:00">Published</time>'
+    assert parse_published({}, html) == date(2026, 3, 1)

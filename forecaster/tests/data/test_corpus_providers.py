@@ -162,3 +162,11 @@ def test_firecrawl_accounts_for_nested_scrape_credits_and_stops(question):
     with pytest.raises(CreditBudgetExceeded):
         next(iterator)
     assert session.post.call_count == 2
+
+
+def test_firecrawl_drops_post_cutoff_microdata_update(question):
+    scraped = scrape_result()
+    scraped["data"]["rawHtml"] = '<time itemprop="dateModified" datetime="2026-03-02T12:00:00Z">Updated</time>'
+    session = Mock()
+    session.post.side_effect = [response(search_result()), response(scraped)]
+    assert list(FirecrawlProvider("test-key", session=session).fetch(question, ["one"])) == []
