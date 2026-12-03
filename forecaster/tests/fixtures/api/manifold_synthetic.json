@@ -1,0 +1,15 @@
+{
+  "fixture_kind": "hand-made API-shaped cases; not a recorded HTTP response",
+  "market": {
+    "id": "manifold-clean", "question": "Will the city approve the transit plan?", "outcomeType": "BINARY",
+    "isResolved": true, "resolution": "YES", "createdTime": 1748736000000,
+    "closeTime": 1751328000000, "resolutionTime": 1751414400000,
+    "volume": 1200, "groupSlugs": ["politics"], "textDescription": "YES if the council approves the plan.",
+    "url": "https://manifold.markets/example/transit-plan"
+  },
+  "bets": [
+    {"id": "last", "createdTime": 1751241600000, "probAfter": 1.0},
+    {"id": "middle", "createdTime": 1749945600000, "probAfter": 0.62},
+    {"id": "first", "createdTime": 1748822400000, "probAfter": 0.4}
+  ]
+}
