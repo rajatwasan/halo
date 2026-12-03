@@ -88,9 +88,11 @@ def load_dashboard(results: str | Path, fresh: str | Path) -> Dashboard:
     for record in records:
         if not isinstance(record, dict) or not record.get("question_id") or not record.get("model"):
             raise ValueError("Fresh artifacts must contain forecast records with question_id and model.")
-        p, y = record.get("probability"), record.get("outcome")
-        if p is not None and (not isinstance(p, (float, int)) or not math.isfinite(p) or not 0 <= p <= 1):
-            raise ValueError("Fresh probabilities must be null or finite values in [0, 1].")
+        for field in ("probability", "market_prob"):
+            p = record.get(field)
+            if p is not None and (type(p) not in (float, int) or not math.isfinite(p) or not 0 <= p <= 1):
+                raise ValueError(f"Fresh {field} must be null or a finite value in [0, 1].")
+        y = record.get("outcome")
         if y is not None and y not in (0, 1):
             raise ValueError("Fresh outcomes must be null or binary values.")
     return Dashboard(runs, records)
@@ -116,7 +118,7 @@ def results_rows(dashboard: Dashboard) -> list[list]:
         rows.append(
             [
                 _role(model),
-                model,
+                f"{model} ({run.slug}; {'search' if summary['config'].get('search', True) else 'no-search'})",
                 status,
                 summary.get("n_questions"),
                 summary.get("n_empty_corpus"),
@@ -218,13 +220,20 @@ def build_app(dashboard: Dashboard | None = None) -> gr.Blocks:
     trace_names = list(traces)
 
     def select_run(slug):
+        if slug not in run_by_slug:
+            return gr.Dropdown(choices=[], value=None, interactive=False), "<p>Select an evaluation run.</p>"
         run = run_by_slug[slug]
         run_seeds = sorted({t.seed for t in run.trajectories})
         seed = run_seeds[0] if run_seeds else None
-        return gr.Dropdown(choices=run_seeds, value=seed), render_reliability(run, seed)
+        return gr.Dropdown(choices=run_seeds, value=seed, interactive=bool(run_seeds)), render_reliability(run, seed)
 
     def select_seed(slug, seed):
-        return render_reliability(run_by_slug[slug], int(seed)) if seed is not None else "<p>No trajectories.</p>"
+        if slug not in run_by_slug or seed is None:
+            return "<p>Select a run and seed.</p>"
+        return render_reliability(run_by_slug[slug], int(seed))
+
+    def select_trace(name):
+        return traces.get(name, {})
 
     with gr.Blocks(title="Agentic forecaster", analytics_enabled=False) as app:
         gr.Markdown(
@@ -268,7 +277,7 @@ def build_app(dashboard: Dashboard | None = None) -> gr.Blocks:
             trace = gr.JSON(
                 value=traces[trace_names[0]] if trace_names else {}, label="Messages, reasoning and tool calls"
             )
-            trace_choice.change(lambda name: traces[name], trace_choice, trace, api_name=False)
+            trace_choice.change(select_trace, trace_choice, trace, api_name=False)
         with gr.Tab("Fresh markets"):
             if any(record.get("fixture") for record in dashboard.fresh):
                 gr.Markdown("Synthetic fixture forecasts are shown here.")

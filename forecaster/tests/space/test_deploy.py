@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+from huggingface_hub import SpaceInfo
 
 from forecaster.space.deploy import deploy_space, stage_bundle
 
@@ -34,7 +34,12 @@ class FakeHub:
 
     def repo_info(self, **kwargs):
         self.calls.append(("repo_info", kwargs))
-        return SimpleNamespace(private=self.private)
+        return SpaceInfo(
+            id="owner/agentic-forecaster",
+            private=self.private,
+            sdk="gradio",
+            runtime={"stage": "RUNNING", "hardware": {"current": "cpu-basic", "requested": "cpu-basic"}},
+        )
 
     def create_repo(self, **kwargs):
         self.calls.append(("create_repo", kwargs))
@@ -63,3 +68,59 @@ def test_deploy_uses_private_free_cpu_space_and_staged_allowlist():
     assert create["space_sdk"] == "gradio"
     assert all(kwargs["repo_type"] == "space" for _, kwargs in hub.calls)
     assert [name for name, _ in hub.calls][-2:] == ["repo_info", "upload_folder"]
+
+
+@pytest.mark.parametrize("current,requested", [("cpu-basic", "cpu-basic"), (None, "cpu-basic")])
+def test_deploy_accepts_real_space_runtime_on_free_cpu(current, requested):
+    hub = FakeHub()
+    info = SpaceInfo(
+        id="owner/agentic-forecaster",
+        private=True,
+        sdk="gradio",
+        runtime={"stage": "RUNNING", "hardware": {"current": current, "requested": requested}},
+    )
+    hub.repo_info = lambda **kwargs: info
+    assert deploy_space("owner/agentic-forecaster", hub).startswith("https://huggingface.co/spaces/")
+
+
+@pytest.mark.parametrize("current,requested", [("cpu-upgrade", "cpu-basic"), ("cpu-basic", "t4-small")])
+def test_deploy_refuses_paid_current_or_requested_hardware(current, requested):
+    hub = FakeHub()
+    info = SpaceInfo(
+        id="owner/agentic-forecaster",
+        private=True,
+        sdk="gradio",
+        runtime={"stage": "RUNNING", "hardware": {"current": current, "requested": requested}},
+    )
+    hub.repo_info = lambda **kwargs: info
+    with pytest.raises(ValueError, match="paid"):
+        deploy_space("owner/agentic-forecaster", hub)
+    assert not hub.calls
+
+
+def test_deploy_checks_runtime_when_info_omits_it():
+    hub = FakeHub()
+    info = SpaceInfo(id="owner/agentic-forecaster", private=True, sdk="gradio")
+    hub.repo_info = lambda **kwargs: info
+    hub.get_space_runtime = lambda **kwargs: SpaceInfo(
+        id=info.id, runtime={"stage": "RUNNING", "hardware": {"current": "cpu-basic", "requested": "cpu-basic"}}
+    ).runtime
+    assert deploy_space(info.id, hub).startswith("https://huggingface.co/spaces/")
+
+
+def test_deploy_refuses_unknown_hardware():
+    hub = FakeHub()
+    info = SpaceInfo(id="owner/agentic-forecaster", private=True, sdk="gradio", runtime={"stage": "STOPPED"})
+    hub.repo_info = lambda **kwargs: info
+    with pytest.raises(ValueError, match="hardware"):
+        deploy_space(info.id, hub)
+    assert not hub.calls
+
+
+def test_deploy_refuses_existing_docker_space():
+    hub = FakeHub()
+    info = SpaceInfo(id="owner/agentic-forecaster", private=True, sdk="docker")
+    hub.repo_info = lambda **kwargs: info
+    with pytest.raises(ValueError, match="Gradio"):
+        deploy_space(info.id, hub)
+    assert not hub.calls

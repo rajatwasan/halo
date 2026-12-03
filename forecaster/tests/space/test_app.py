@@ -154,3 +154,41 @@ def test_fresh_unresolved_invalid_and_duplicates_are_counted_explicitly():
         {"model": "m", "probability": 0.8, "outcome": 1},
     ]
     assert fresh_leaderboard(records) == [["m", 4, 3, 2, pytest.approx(0.04), pytest.approx(0.11), None]]
+
+
+def test_callbacks_handle_cleared_choices_and_enable_later_seeds(tmp_path):
+    dashboard = load_dashboard(FIXTURES / "results", FIXTURES / "fresh")
+    dashboard.runs[0].trajectories = []
+    app = build_app(dashboard)
+    callbacks = {f.fn.__name__: f.fn for f in app.fns.values()}
+    dropdown, _ = callbacks["select_run"](dashboard.runs[1].slug)
+    assert dropdown.interactive is True
+    dropdown, text = callbacks["select_run"](None)
+    assert dropdown.choices == []
+    assert "Select" in text
+    assert "Select" in callbacks["select_seed"](None, None)
+    trace_callback = next(f.fn for f in app.fns.values() if f.fn.__name__ not in {"select_run", "select_seed"})
+    assert trace_callback(None) == {}
+    app.close()
+
+
+@pytest.mark.parametrize("market_prob", ["bad", float("nan"), 1.2])
+def test_fresh_rejects_malformed_market_prices(tmp_path, market_prob):
+    (tmp_path / "invalid.json").write_text(
+        json.dumps({"question_id": "q", "model": "m", "probability": 0.5, "market_prob": market_prob})
+    )
+    with pytest.raises(ValueError):
+        load_dashboard(tmp_path / "results", tmp_path)
+
+
+def test_results_identify_search_and_no_search_runs():
+    dashboard = load_dashboard(FIXTURES / "results", FIXTURES / "fresh")
+    original = dashboard.runs[0]
+    ablation = replace(
+        original,
+        slug="base-no-search",
+        summary={**original.summary, "config": {**original.summary["config"], "search": False}},
+    )
+    rows = results_rows(replace(dashboard, runs=[original, ablation]))
+    assert rows[0][1] != rows[2][1]
+    assert "no-search" in rows[2][1]

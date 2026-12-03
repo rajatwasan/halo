@@ -4,6 +4,7 @@ import argparse
 import logging
 import os
 import shutil
+from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -32,21 +33,23 @@ def stage_bundle(destination: str | Path) -> Path:
     return destination
 
 
-def _require_private_cpu(info) -> None:
+def _require_private_cpu(info, api: HfApi, repo_id: str) -> None:
     if not info.private:
         raise ValueError("The target Space is public. Choose a private Space; visibility is never changed here.")
-    runtime = getattr(info, "runtime", None) or {}
-    hardware = runtime.get("hardware") or {}
-    if any(value and value != "cpu-basic" for value in hardware.values()):
+    if info.sdk != "gradio":
+        raise ValueError("The target must be a Gradio Space. Choose another repository ID.")
+    runtime = info.runtime or api.get_space_runtime(repo_id=repo_id)
+    hardware = (runtime.hardware, runtime.requested_hardware)
+    if not any(hardware):
+        raise ValueError("The target Space hardware is unknown. Verify free cpu-basic hardware before deployment.")
+    if any(value and value != "cpu-basic" for value in hardware):
         raise ValueError("The target Space uses paid hardware. Choose a free cpu-basic Space.")
 
 
 def deploy_space(repo_id: str, api: HfApi) -> str:
     """Upload an allowlisted bundle to a private CPU Space; public or paid targets raise ValueError."""
-    try:
-        _require_private_cpu(api.repo_info(repo_id=repo_id, repo_type="space"))
-    except RepositoryNotFoundError:
-        pass
+    with suppress(RepositoryNotFoundError):
+        _require_private_cpu(api.repo_info(repo_id=repo_id, repo_type="space"), api, repo_id)
     api.create_repo(
         repo_id=repo_id,
         repo_type="space",
@@ -55,7 +58,7 @@ def deploy_space(repo_id: str, api: HfApi) -> str:
         space_hardware="cpu-basic",
         exist_ok=True,
     )
-    _require_private_cpu(api.repo_info(repo_id=repo_id, repo_type="space"))
+    _require_private_cpu(api.repo_info(repo_id=repo_id, repo_type="space"), api, repo_id)
     with TemporaryDirectory(prefix="forecaster-space-") as temporary:
         bundle = stage_bundle(Path(temporary) / "bundle")
         api.upload_folder(
