@@ -43,6 +43,11 @@ RL runs as two jobs in one network group: the vLLM server (`halo:vllm-0.32.0-1.3
 weight-transfer flags) and the trainer (`halo:hopper-1.3.0`, `forecaster.train.rl_entry`), with NCCL over TCP
 between them. The trainer waits for the server's `/health` and cancels the server job when it exits.
 
+HF Jobs replaces the vLLM image's `vllm serve` entrypoint with the job command and keeps the image's
+`PYTHONPATH=/opt/vllm_patches:/opt/nccl_compat`, which loads Halo's engine patches. Neither server plan sets
+`PYTHONPATH`; the eval client sets `PYTHONPATH=/src` on its own command line only. Job `6b12a463dccc34da944d2a83`
+checked both on `cpu-basic`.
+
 ## Budget
 
 HF credits are **$150**, a hard stop unless the owner raises it. Before submitting, the launcher sums the account's
@@ -53,3 +58,4 @@ whose jobs, run to their full `--timeout`, could carry the total past `--budget`
 |---|---|---|---|---|
 | `6b129dd8dccc34da944d0b3f` | h200 | 0.03 | 0.15 | container-code proof: `import forecaster, halo` |
 | `6b129f945f905d9800550f04` | cpu-xl | 0.02 | 0.02 | `halo run create-whitecircle-policies` and a first White Circle probe |
+| `6b12a463dccc34da944d2a83` | cpu-basic | 0.00 | 0.00 | the vLLM image's entrypoint and `PYTHONPATH` under HF Jobs |
