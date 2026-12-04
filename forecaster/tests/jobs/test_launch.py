@@ -277,3 +277,13 @@ def test_submit_cancels_the_server_when_the_trainer_is_refused(monkeypatch):
     with pytest.raises(RuntimeError):
         launch.submit(api, _hub_only(_plan("rl")), PRICES)
     assert api.cancelled == ["job1"]
+
+
+def test_spent_charges_a_job_cancelled_while_running_from_start_to_finish():
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+    cancelled = _job("h200", "CANCELED", started_min_ago=60)
+    cancelled.finished_at = now - timedelta(minutes=30)
+    unfinished = _job("h200", "CANCELED", started_min_ago=12)
+    unfinished.finished_at = None
+    assert launch.spent_usd([cancelled], {"h200": 5.0}, now) == pytest.approx(2.5)
+    assert launch.spent_usd([unfinished], {"h200": 5.0}, now) == pytest.approx(1.0)

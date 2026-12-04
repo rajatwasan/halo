@@ -237,8 +237,9 @@ def build_rl_plans(
 
 
 def spent_usd(jobs, prices: dict[str, float], now: datetime) -> float:
-    """Dollars the account's jobs have run up or committed: a finished job's running time, and an active job's
-    timeout (its ``timeout_h`` label) when that is longer than its time so far, each at its flavor's hourly price."""
+    """Dollars the account's jobs have run up or committed: a finished job's running time (start to finish when the
+    API keeps no durations), and an active job's timeout (its ``timeout_h`` label) when that is longer than its time
+    so far, each at its flavor's hourly price."""
     total = 0.0
     for job in jobs:
         active = job.status.stage in ACTIVE_STAGES
@@ -247,8 +248,10 @@ def spent_usd(jobs, prices: dict[str, float], now: datetime) -> float:
         if active:
             elapsed = (now - job.started_at).total_seconds() / 3600 if job.started_at else 0.0
             hours = max(elapsed, float((job.labels or {}).get("timeout_h", 0)))
-        else:
+        elif job.durations is not None:
             hours = job.durations.running_secs / 3600
+        else:  # cancelled while running: no durations record, still billed
+            hours = ((getattr(job, "finished_at", None) or now) - job.started_at).total_seconds() / 3600
         total += hours * _price(prices, job.flavor)
     return total
 
