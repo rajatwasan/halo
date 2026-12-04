@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "track": "",
+  "partner_tracks": [],
+  "title": "",
+  "description": "",
+  "base_commit": "",
+  "run": {
+    "command": "",
+    "config": "",
+    "gpus": 1,
+    "hardware": "",
+    "minutes": null
+  },
+  "result": {
+    "metric": "",
+    "unit": "",
+    "baseline": null,
+    "value": null,
+    "repeats": null,
+    "seed": null,
+    "conditions": "",
+    "points": []
+  },
+  "optimization": {
+    "category": "",
+    "dataset": "",
+    "subset": "",
+    "dataset_reason": "",
+    "post": ""
+  },
+  "finetune": {
+    "checkpoint": "",
+    "recipe": "",
+    "command": "",
+    "dataset": "",
+    "dataset_code": "",
+    "generated_with": [],
+    "eval_command": "",
+    "eval_data": "",
+    "post": ""
+  },
+  "partner": {
+    "used": "",
+    "url": "",
+    "video": ""
+  },
+  "final_review": false,
+  "trajectories": [],
+  "builds_on": [],
+  "writeup": "",
+  "artifacts": [],
+  "agents": [],
+  "notes": "",
+  "limitations": "",
+  "extra": {}
+}
