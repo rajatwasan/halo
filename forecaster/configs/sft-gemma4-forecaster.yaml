@@ -1,0 +1,80 @@
+# SFT warm-up: Gemma 4 26B-A4B on the teacher's search-and-forecast trajectories, LoRA (r=64, attention projections),
+# one H200, no EP. Adapted from examples/sft/gemma4/gemma4-26b-a4b-ultrachat-ep.yaml, with the LoRA block and the ep1
+# layout of examples/grpo/environmental/gemma4/vllm/gemma4-26b-a4b-code-contests-lora-ep1.yaml.
+#
+# Build the data first (forecaster/sft/teacher.py, then forecaster/sft/build_sft.py --out data/sft), or download
+# <HF_USER>/forecaster-sft-trajectories into data/sft/.
+# Launch from the repository root, in the Halo image:
+#   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True torchrun --nproc_per_node=1 scripts/training/sft.py <this config>
+# Two GPUs: --nproc_per_node=2 is pure data parallel (FSDP2 ZeRO-2) at the same per-GPU footprint.
+# Then merge the adapter into full weights for the RL stage and the eval server:
+#   python scripts/after_training/merge_peft_adapters.py (see agent-docs/reference/scripts-reference.md)
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+# The template the RL rollouts and the eval server run, so the student trains on the text it is later served.
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true
+attn_implementation: sdpa             # only viable backend (global_head_dim=512; mem-efficient SDPA auto-forced)
+moe_balancing: none                   # Gemma 4 has no balancing path
+
+# --- Dataset ---
+# forecaster/sft/build_sft.py rows: messages in the OpenAI tool-call shape, tools as JSON text (prompt.TOOLS).
+dataset:
+- data/sft/sft.jsonl
+conversation_field: messages
+tools_field: tools
+test_size: 0.05
+train_on_completions_only: true       # the model's calls and answers; never the tool replies or the question
+
+# --- Parallelism (1 GPU) ---
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false     # ZeRO-2
+
+# --- LoRA (attention projections; the towers' same-named projections cannot be adapted and are excluded) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Sequence length ---
+# A six-turn episode with a few 12,000-character reads runs 6k to 12k tokens; longer rows are dropped by the trainer.
+max_length: 16384
+packing: true                         # per-document position_ids keep packed episodes apart
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 2.0
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+# --- Optimizer & LR schedule ---
+learning_rate: 1.0e-04                # the generic LoRA SFT start (agent-docs/optimization/peft.md)
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+# --- Checkpointing & evaluation ---
+save_steps: 50
+eval_strategy: steps
+eval_steps: 50
+save_total_limit: 3
+save_only_model: true
+output_dir: checkpoints/sft-gemma4-forecaster
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+# --- Tokens ---
+assistant_message_template: "<|turn>model\n"
+pad_token: <pad>

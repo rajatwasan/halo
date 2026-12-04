@@ -1,0 +1,26 @@
+[
+  {
+    "question_id": "synthetic-pending",
+    "title": "Synthetic pending market",
+    "model": "fixture/forecaster-sft",
+    "seed": 0,
+    "forecast_time": "2026-12-03T00:00:00+00:00",
+    "forecast_date": "2026-12-03",
+    "probability": 0.6,
+    "outcome": null,
+    "market_prob": 0.5,
+    "fixture": true
+  },
+  {
+    "question_id": "synthetic-resolved",
+    "title": "Synthetic resolved market",
+    "model": "fixture/forecaster-sft",
+    "seed": 0,
+    "forecast_time": "2026-12-03T00:00:00+00:00",
+    "forecast_date": "2026-12-03",
+    "probability": 0.7,
+    "outcome": 1,
+    "market_prob": 0.5,
+    "fixture": true
+  }
+]

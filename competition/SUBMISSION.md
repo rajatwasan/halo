@@ -1,42 +1,44 @@
 # Submission
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-
 ## Track
 
 - Track: ft-gemma
 - Model: google/gemma-4-26B-A4B-it
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
+- Best-use tracks: firecrawl, white-circle, nebius, openrouter
 - Team lead: @rajatwasan
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Public submission branch: pending owner selection and release.
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+The shared forecaster package runs a search-using agent over date-bounded cached corpora.
+The Space displays evaluation summaries, calibration, trajectories and frozen fresh forecasts.
+It currently contains synthetic fixtures. SFT and RL training evidence is pending.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Measured base and trained Brier scores are pending. The manifest contains no fixture scores.
 
 ## How to reproduce
 
+The manifest's finetune.eval_command scores an already served model:
+
 ```bash
-# the one command from run.command in submission.yaml
+python3 -m forecaster.eval.run_eval --model "$SERVED_NAME" --base-url http://localhost:8000/v1 --questions "$QUESTIONS" --corpus "$CORPUS" --seeds 0 1 2 --out /tmp/forecaster-results
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Set the model name and question/corpus paths, and start its server as the Space writeup describes.
+The final run.command, artifact revisions, hardware and clean-checkout evidence remain pending.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+The owner's reused-work disclosure remains pending. The Space writeup lists planned third-party
+materials; generated_with stays empty until the teacher run produces the training data.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+No measured improvement, trained checkpoint or final dataset is claimed. Partner usage totals,
+public artifact links and the final evaluation need upstream evidence. The owner handles public
+release and final review.
 
 ## Acknowledgment
 
