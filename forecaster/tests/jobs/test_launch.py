@@ -1,3 +1,4 @@
+import re
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,7 +18,7 @@ def _job(flavor, stage, started_min_ago=None, running_min=None, timeout_h=None):
         status=SimpleNamespace(stage=stage),
         started_at=NOW - timedelta(minutes=started_min_ago) if started_min_ago is not None else None,
         durations=SimpleNamespace(running_secs=60 * running_min) if running_min is not None else None,
-        labels={"timeout_h": str(timeout_h)} if timeout_h is not None else {},
+        labels={"timeout_min": str(round(60 * timeout_h))} if timeout_h is not None else {},
     )
 
 
@@ -244,6 +245,8 @@ class _FakeApi:
         self.fail_on, self.calls, self.cancelled = fail_on, [], []
 
     def run_job(self, **kw):
+        # The Hub refuses any label value outside this pattern.
+        assert all(re.fullmatch(r"[a-zA-Z0-9_-]*", v) for v in kw["labels"].values()), kw["labels"]
         self.calls.append(kw)
         if len(self.calls) == self.fail_on:
             raise RuntimeError("submission refused")
@@ -267,7 +270,7 @@ def test_submit_sends_secret_values_and_hands_the_server_id_to_the_trainer(monke
     server, trainer = api.calls
     assert all(v for call in api.calls for v in call["secrets"].values())
     assert trainer["env"]["FORECASTER_SERVER_JOB"] == "job1"
-    assert server["timeout"] == "30m" and trainer["labels"]["timeout_h"] == "0.5"
+    assert server["timeout"] == "30m" and trainer["labels"]["timeout_min"] == "30"
 
 
 def test_submit_cancels_the_server_when_the_trainer_is_refused(monkeypatch):

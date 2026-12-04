@@ -238,7 +238,7 @@ def build_rl_plans(
 
 def spent_usd(jobs, prices: dict[str, float], now: datetime) -> float:
     """Dollars the account's jobs have run up or committed: a finished job's running time (start to finish when the
-    API keeps no durations), and an active job's timeout (its ``timeout_h`` label) when that is longer than its time
+    API keeps no durations), and an active job's timeout (its ``timeout_min`` label) when that is longer than its time
     so far, each at its flavor's hourly price."""
     total = 0.0
     for job in jobs:
@@ -247,7 +247,7 @@ def spent_usd(jobs, prices: dict[str, float], now: datetime) -> float:
             continue
         if active:
             elapsed = (now - job.started_at).total_seconds() / 3600 if job.started_at else 0.0
-            hours = max(elapsed, float((job.labels or {}).get("timeout_h", 0)))
+            hours = max(elapsed, int((job.labels or {}).get("timeout_min", 0)) / 60)
         elif job.durations is not None:
             hours = job.durations.running_secs / 3600
         else:  # cancelled while running: no durations record, still billed
@@ -327,15 +327,16 @@ def submit(api: HfApi, plans: list[JobPlan], prices: dict[str, float]) -> None:
             env = dict(plan.env)
             if plan.network_group and submitted:
                 env["FORECASTER_SERVER_JOB"] = submitted[0]
+            minutes = max(1, round(plan.timeout_hours * 60))
             job = api.run_job(
                 image=plan.image,
                 command=plan.command,
                 env=env,
                 secrets=plan_secrets,
                 flavor=plan.flavor,
-                timeout=f"{max(1, round(plan.timeout_hours * 60))}m",
+                timeout=f"{minutes}m",
                 name=plan.name,
-                labels={**plan.labels, "timeout_h": f"{plan.timeout_hours:g}"},
+                labels={**plan.labels, "timeout_min": str(minutes)},  # label values allow no dot
                 volumes=plan_volumes,
                 network_group=plan.network_group,
                 network_aliases=[plan.network_alias] if plan.network_alias else None,
