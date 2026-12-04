@@ -175,3 +175,12 @@ def test_cli_passes_unknown_arguments_through_in_order():
     args, extra = launch.parse_args(["sft", "c.yaml", "--max_steps=5", "--model_name_or_path=x", "--data", "/d"])
     assert args.data == "/d" and args.model is None
     assert extra == ["--max_steps=5", "--model_name_or_path=x"]
+
+
+def test_hub_volumes_parse_bucket_subfolders_and_only_outputs_is_writable():
+    data = launch.build_volume(None, "/workspace/data", "hf://buckets/me/forecaster-runs/smoke-data")
+    assert (data.type, data.source, data.path, data.read_only) == ("bucket", "me/forecaster-runs", "smoke-data", True)
+    out = launch.build_volume(None, "/outputs", "hf://buckets/me/forecaster-runs")
+    assert (out.source, out.path, out.read_only) == ("me/forecaster-runs", None, False)
+    ds = launch.build_volume(None, "/workspace/data/sft", "hf://datasets/me/forecaster-sft-trajectories")
+    assert (ds.type, ds.source, ds.read_only) == ("dataset", "me/forecaster-sft-trajectories", True)

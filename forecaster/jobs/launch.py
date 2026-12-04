@@ -235,11 +235,20 @@ def get_hourly_prices(api: HfApi) -> dict[str, float]:
     return {h.name: h.unit_cost_usd * per_unit[h.unit_label] for h in api.list_jobs_hardware()}
 
 
-def _volume(api: HfApi, mount: str, source: str) -> Volume:
+def build_volume(api: HfApi | None, mount: str, source: str) -> Volume:
+    """A job volume: a local directory is synced to the private jobs-artifacts bucket; ``hf://<type>s/<repo>[/<sub>]``
+    mounts a Hub repo or a bucket (sub)folder. Only /outputs is writable."""
     if not source.startswith("hf://"):
         return api.sync_job_volume(source, mount)
-    kind, repo = source.removeprefix("hf://").split("/", 1)
-    return Volume(type=kind.rstrip("s"), source=repo, mount_path=mount, read_only=kind != "buckets")
+    kind, rest = source.removeprefix("hf://").split("/", 1)
+    owner, name, *sub = rest.split("/", 2)
+    return Volume(
+        type=kind.removesuffix("s"),
+        source=f"{owner}/{name}",
+        path=sub[0] if sub else None,
+        mount_path=mount,
+        read_only=mount != "/outputs",
+    )
 
 
 def ensure_private_bucket(api: HfApi, user: str) -> None:
@@ -264,7 +273,7 @@ def submit(api: HfApi, plans: list[JobPlan], prices: dict[str, float]) -> None:
             timeout=f"{int(plan.timeout_hours * 60)}m",
             name=plan.name,
             labels=plan.labels,
-            volumes=[_volume(api, m, s) for m, s in plan.volumes.items()],
+            volumes=[build_volume(api, m, s) for m, s in plan.volumes.items()],
             network_group=plan.network_group,
             network_aliases=[plan.network_alias] if plan.network_alias else None,
         )
@@ -281,7 +290,11 @@ def parse_args(argv: list[str] | None) -> tuple[argparse.Namespace, list[str]]:
     parser.add_argument("split", nargs="?", help="eval only: the question split")
     parser.add_argument("--flavor", help="HF Jobs flavor (default h200)")
     parser.add_argument("--timeout", type=float, help="hours; the budget check prices the full timeout")
-    parser.add_argument("--data", help="local data directory (questions/ corpus/ sft/) in place of the Hub datasets")
+    parser.add_argument(
+        "--data",
+        help="a local directory or hf://buckets/<user>/<bucket>/<folder> holding questions/ corpus/ sft/, in place of "
+        "the Hub datasets",
+    )
     parser.add_argument("--model", help="rl only: the model to train and serve (default: the config's)")
     parser.add_argument("--budget", type=float, default=BUDGET_USD, help="total HF Jobs spend cap, in USD")
     parser.add_argument("--dry-run", action="store_true", help="print the plans and their price; submit nothing")
