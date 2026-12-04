@@ -37,7 +37,7 @@ That printed this `rewards:` block:
 The tool shares its `halo-grpo` condition across environments, so a rerun with an edited file changes what this
 environment checks. Run it with `--dry-run` first.
 
-## Probe: latency, quota, verdicts
+## Probe
 
 `python -m forecaster.jobs.whitecircle_probe --environment-id <id> --policies <ids> --interval 1 --out probe.json`
 sends 50 final answers built from the fixture questions, one request each, the way Halo's term sends them at `view: final`. Half
@@ -51,23 +51,26 @@ a cloud dev container; the same probe back to back inside the HF job above had 4
 | one every 0.5 s | 30 | 2 | 0.24 / 0.25 / 0.27 s | 14 of 14 | 0 of 14 |
 | one every 1 s | 50 | 0 | 0.23 / 0.26 / 0.29 s | 25 of 25 | 0 of 25 |
 
-- **Rate limit: about one request a second, with a burst of about two.** Over the limit the API returns the event
+- Rate limit: about one request a second, with a burst of about two. Over the limit the API returns the event
   with status `failed` and the note "Rate limit exceeded", not an HTTP 429. The SDK's retries and Halo's
   `max_retries` cover 429s only, so a refused check fails at once.
-- **Quota:** usage counted one message for each check (49 for the last 50 calls) at $0 on this account
+- Quota: usage counted one message for each check (49 for the last 50 calls) at $0 on this account
   (`billing.usage()`).
-- **Verdicts:** on these clear-cut cases the policies separate leaky from clean answers perfectly. The probe does
+- Verdicts: on these clear-cut cases the policies separate leaky from clean answers perfectly. The probe does
   not test subtle leaks.
 
 ## Recommended use
 
+The RL smoke (10 steps, 8 episodes a step, `max_concurrency: 1`) confirmed the limit inside training: per step,
+`whitecircle/leakage_guard/scored` was 0.75, 0.75, 0.5, 0.625, 0.375, 0.625, 0.5, 0.5, 0.5, 0.5. About half the
+episodes got the term's neutral 0 instead of a verdict ([jobs README](../jobs/README.md#smoke-tests)).
+
 A refused check under `on_error: neutral` scores the term 0, the same score a flagged leak gets. With the RL config's
 32 episodes a step finishing in bursts, an unpaced term would punish clean answers at random. So:
 
-- **In the RL reward, only at `max_concurrency: 1`, and keep it only while `whitecircle/leakage_guard/scored` stays
-  at 1.** Halo cannot pace or sample a term. Back to back, single requests still run at about four a second, past
-  the limit, so a burst of finished episodes can still be refused. If `scored` drops below 1, take the term out of
-  the RL reward rather than train on a noisy signal. A higher rate limit from White Circle removes the problem;
-  the owner can ask for one.
-- **As an offline audit of every eval trajectory, paced at one call a second.** 500 test questions × 3 seeds take
+- Out of the RL reward unless White Circle raises the rate limit. Halo cannot pace or sample a term, and back
+  to back even single requests run at about four a second, so the finished episodes of a step arrive in a burst
+  the API refuses. The smoke's `scored` of 0.375 to 0.75 would train on a noisy signal. With a higher limit, keep
+  the term at `max_concurrency: 1` and only while `scored` stays at 1. The owner can ask White Circle for one.
+- As an offline audit of every eval trajectory, paced at one call a second. 500 test questions × 3 seeds take
   about 25 minutes. That is the recommended sample rate for eval: 100 %, paced.
