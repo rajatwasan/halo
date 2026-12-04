@@ -39,8 +39,8 @@ environment checks. Run it with `--dry-run` first.
 
 ## Probe: latency, quota, verdicts
 
-`python -m forecaster.jobs.whitecircle_probe --environment-id <id> --interval 1 --out probe.json` sends 50 final
-answers built from the fixture questions, one request each, the way Halo's term sends them at `view: final`. Half
+`python -m forecaster.jobs.whitecircle_probe --environment-id <id> --policies <ids> --interval 1 --out probe.json`
+sends 50 final answers built from the fixture questions, one request each, the way Halo's term sends them at `view: final`. Half
 leak: they cite an article dated after "today" or say the question already resolved. Half do not. The full report
 is [competition/ws6-whitecircle-probe.json](../../competition/ws6-whitecircle-probe.json). The paced runs went from
 a cloud dev container; the same probe back to back inside the HF job above had 42 of 50 refused, which matches.

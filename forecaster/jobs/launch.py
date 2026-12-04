@@ -6,15 +6,17 @@ the Gemma 4 chat template at /src (``PYTHONPATH=/src``), the data at /workspace/
 """
 
 import argparse
+import os
 import shlex
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
-from huggingface_hub import HfApi, Volume
+from huggingface_hub import HfApi, Volume, get_token
 
 TRAIN_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
@@ -37,9 +39,8 @@ RL_SERVER_FLAGS = (
 )
 # Server and trainer are two machines in one network group: NCCL's weight push goes over TCP.
 NCCL_SOCKET_ENV = {"NCCL_IB_DISABLE": "1", "NCCL_NET": "Socket"}
-WAIT_FOR_SERVER = (
-    "until python3 -c \"import urllib.request; urllib.request.urlopen('{url}/health')\" 2>/dev/null; do sleep 10; done"
-)
+ACTIVE_STAGES = ("SCHEDULING", "RUNNING")
+SERVER_START_MINUTES = 60  # model download and load; a server not healthy by then has failed
 
 
 @dataclass
@@ -68,11 +69,14 @@ def stage_source(repo: Path, dest_root: Path) -> tuple[Path, str]:
     sha = _git(repo, "rev-parse", "--short=12", "HEAD")
     dest = dest_root / f"src-{sha}"
     if not dest.exists():
-        dest.mkdir(parents=True)
+        dest_root.mkdir(parents=True, exist_ok=True)
+        # Extracted beside the target and renamed, so an interrupted extraction is never reused.
+        partial = Path(tempfile.mkdtemp(dir=dest_root))
         archive = subprocess.run(
             ["git", "-C", str(repo), "archive", "HEAD", *STAGED_PATHS], check=True, capture_output=True
         ).stdout
-        subprocess.run(["tar", "-x", "-C", str(dest)], input=archive, check=True)
+        subprocess.run(["tar", "-x", "-C", str(partial)], input=archive, check=True)
+        partial.rename(dest)
     return dest, sha
 
 
@@ -94,12 +98,29 @@ def _quote(args: list[str]) -> str:
     return " ".join(shlex.quote(a) for a in args)
 
 
+def _wait_for_server(url: str, pid: str | None = None) -> str:
+    """Shell that polls ``url``/health for ``SERVER_START_MINUTES`` and exits 1 if it never answers, or as soon as
+    the local server process ``pid`` dies."""
+    health = f"python3 -c \"import urllib.request; urllib.request.urlopen('{url}/health')\" 2>/dev/null"
+    alive = f'kill -0 "{pid}" 2>/dev/null || {{ echo "vllm server exited" >&2; exit 1; }}; ' if pid else ""
+    return (
+        f"for _ in $(seq {SERVER_START_MINUTES * 6}); do {health} && break; {alive}sleep 10; done; "
+        f'{health} || {{ echo "no healthy vllm server at {url}" >&2; exit 1; }}'
+    )
+
+
+def require_staged(source: str, path: str) -> None:
+    """Raise unless ``path`` (repository-relative) is a file of the staged tree the job mounts at /src."""
+    if not (Path(source) / path).is_file():
+        raise SystemExit(f"{path} is not a committed file under {', '.join(STAGED_PATHS)}; the job could not read it")
+
+
 def build_sft_plans(
     config: str, user: str, source: str, run: str, data: str | None, flavor: str | None, timeout: float | None,
     extra: list[str],
 ) -> list[JobPlan]:  # fmt: skip
     script = (
-        f"cd /workspace && torchrun --nproc_per_node=1 scripts/training/sft.py /src/{config} "
+        f"cd /workspace && torchrun --nproc_per_node=1 scripts/training/sft.py /src/{shlex.quote(config)} "
         f"--output_dir=/outputs/{run} {_quote(extra)}"
     )
     return [
@@ -118,19 +139,28 @@ def build_sft_plans(
 
 def build_eval_plans(
     model: str, split: str, user: str, source: str, run: str, data: str | None, flavor: str | None,
-    timeout: float | None, extra: list[str],
+    timeout: float | None, extra: list[str], lora: str | None = None,
 ) -> list[JobPlan]:  # fmt: skip
+    """Serve ``model`` (with the LoRA adapter at ``lora`` beside it, under the run's name) and score it on ``split``."""
     if split not in SPLITS:
         raise SystemExit(f"unknown split {split!r}; expected one of {SPLITS}")
     url = "http://localhost:8000"
-    script = " && ".join(
+    served = run if lora else model
+    serve_env = f"MODEL={shlex.quote(model)} SERVED_NAME={shlex.quote(served)}"
+    if lora:
+        serve_env += f" LORA_PATH={shlex.quote(lora)}"
+    # PYTHONPATH only on run_eval: the image's own PYTHONPATH carries Halo's vLLM patches.
+    script = "; ".join(
         [
-            "cd /workspace",
-            f"(MODEL={shlex.quote(model)} bash /src/forecaster/eval/serve.sh &)",
-            WAIT_FOR_SERVER.format(url=url),
-            f"python3 -m forecaster.eval.run_eval --model {shlex.quote(model)} --base-url {url}/v1 "
+            "cd /workspace || exit 1",
+            f"{serve_env} bash /src/forecaster/eval/serve.sh & server=$!",
+            _wait_for_server(url, pid="$server"),
+            f"PYTHONPATH=/src python3 -m forecaster.eval.run_eval --model {shlex.quote(served)} --base-url {url}/v1 "
             f"--questions data/questions/{split}.jsonl --corpus data/corpus/{split}.jsonl "
             f"--out /outputs/{run} {_quote(extra)}".rstrip(),
+            "status=$?",
+            'kill "$server"',
+            "exit $status",
         ]
     )
     return [
@@ -140,7 +170,7 @@ def build_eval_plans(
             flavor=flavor or "h200",
             timeout_hours=timeout or 2.0,
             command=["bash", "-lc", script],
-            env={"PYTHONPATH": "/src"},
+            env={},
             secrets=["HF_TOKEN"],
             volumes={**_base_volumes(user, source), **_data_volumes(user, data, ("questions", "corpus"))},
         )
@@ -155,6 +185,8 @@ def build_rl_plans(
 
     The trainer cancels the server when it exits; ``FORECASTER_SERVER_JOB`` is set at submission.
     """
+    if "HF_USER" in model:
+        raise SystemExit(f"model {model!r} is a placeholder; pass --model <hub id or /outputs/... path>")
     group = f"forecaster-{run}"[:46]
     hours = timeout or 8.0
     server = JobPlan(
@@ -169,20 +201,20 @@ def build_rl_plans(
         ],
         env={"VLLM_SERVER_DEV_MODE": "1", **NCCL_SOCKET_ENV},
         secrets=["HF_TOKEN"],
-        volumes={"/src": source},
+        volumes=_base_volumes(user, source),
         network_group=group,
         network_alias="vllm",
     )
     url = "http://${HF_NETWORK_GROUP_PREFIX}vllm:8000"
     script = "; ".join(
         [
-            "cd /workspace",
-            WAIT_FOR_SERVER.format(url=url),
-            f"torchrun --nproc_per_node=1 -m forecaster.train.rl_entry /src/{config} --output_dir=/outputs/{run} "
-            f'--model_name_or_path={model} --rollout_server_url="{url}" {_quote(extra)}'.rstrip(),
-            "status=$?",
-            'hf jobs cancel "$FORECASTER_SERVER_JOB"',
-            "exit $status",
+            # The server job runs until its own timeout unless the trainer stops it, on any exit.
+            """trap 'hf jobs cancel "$FORECASTER_SERVER_JOB"' EXIT""",
+            "cd /workspace || exit 1",
+            _wait_for_server(url),
+            f"torchrun --nproc_per_node=1 -m forecaster.train.rl_entry /src/{shlex.quote(config)} "
+            f"--output_dir=/outputs/{run} --model_name_or_path={shlex.quote(model)} "
+            f'--rollout_server_url="{url}" {_quote(extra)}'.rstrip(),
         ]
     )
     trainer = JobPlan(
@@ -205,20 +237,30 @@ def build_rl_plans(
 
 
 def spent_usd(jobs, prices: dict[str, float], now: datetime) -> float:
-    """Dollars the account's jobs have run up: each started job's running time at its flavor's hourly price."""
+    """Dollars the account's jobs have run up or committed: a finished job's running time, and an active job's
+    timeout (its ``timeout_h`` label) when that is longer than its time so far, each at its flavor's hourly price."""
     total = 0.0
     for job in jobs:
-        if job.started_at is None:
+        active = job.status.stage in ACTIVE_STAGES
+        if job.started_at is None and not active:
             continue
-        if job.flavor not in prices:
-            raise SystemExit(f"no price for flavor {job.flavor!r}; `hf jobs hardware` lists the priced flavors")
-        hours = ((job.finished_at or now) - job.started_at).total_seconds() / 3600
-        total += hours * prices[job.flavor]
+        if active:
+            elapsed = (now - job.started_at).total_seconds() / 3600 if job.started_at else 0.0
+            hours = max(elapsed, float((job.labels or {}).get("timeout_h", 0)))
+        else:
+            hours = job.durations.running_secs / 3600
+        total += hours * _price(prices, job.flavor)
     return total
 
 
+def _price(prices: dict[str, float], flavor: str) -> float:
+    if flavor not in prices:
+        raise SystemExit(f"no price for flavor {flavor!r}; `hf jobs hardware` lists the priced flavors")
+    return prices[flavor]
+
+
 def planned_usd(plans: list[JobPlan], prices: dict[str, float]) -> float:
-    return sum(p.timeout_hours * prices[p.flavor] for p in plans)
+    return sum(p.timeout_hours * _price(prices, p.flavor) for p in plans)
 
 
 def reject_over_budget(spent: float, planned: float, cap: float) -> None:
@@ -231,8 +273,12 @@ def reject_over_budget(spent: float, planned: float, cap: float) -> None:
 
 
 def get_hourly_prices(api: HfApi) -> dict[str, float]:
-    per_unit = {"minute": 60, "hour": 1}
-    return {h.name: h.unit_cost_usd * per_unit[h.unit_label] for h in api.list_jobs_hardware()}
+    per_hour = {"minute": 60, "hour": 1}
+    hardware = api.list_jobs_hardware()
+    unknown = {h.unit_label for h in hardware} - per_hour.keys()
+    if unknown:
+        raise SystemExit(f"`hf jobs hardware` prices per {unknown}; add the unit to get_hourly_prices")
+    return {h.name: h.unit_cost_usd * per_hour[h.unit_label] for h in hardware}
 
 
 def build_volume(api: HfApi | None, mount: str, source: str) -> Volume:
@@ -258,28 +304,45 @@ def ensure_private_bucket(api: HfApi, user: str) -> None:
         raise SystemExit(f"bucket {bucket} is public; make it private before any run writes to it")
 
 
+def resolve_secrets(names: list[str], environ: dict[str, str], hf_token: str | None) -> dict[str, str]:
+    """The secret values from this machine (``HF_TOKEN`` falls back to the logged-in token); raises on a missing one,
+    since ``run_job`` would send it empty."""
+    values = {n: environ.get(n) or (hf_token if n == "HF_TOKEN" else None) for n in names}
+    missing = [n for n, v in values.items() if not v]
+    if missing:
+        raise SystemExit(f"set {', '.join(missing)} in the environment before launching")
+    return values
+
+
 def submit(api: HfApi, plans: list[JobPlan], prices: dict[str, float]) -> None:
-    server_job = None
-    for plan in plans:
-        env = dict(plan.env)
-        if server_job is not None:
-            env["FORECASTER_SERVER_JOB"] = server_job
-        job = api.run_job(
-            image=plan.image,
-            command=plan.command,
-            env=env,
-            secrets=dict.fromkeys(plan.secrets),
-            flavor=plan.flavor,
-            timeout=f"{int(plan.timeout_hours * 60)}m",
-            name=plan.name,
-            labels=plan.labels,
-            volumes=[build_volume(api, m, s) for m, s in plan.volumes.items()],
-            network_group=plan.network_group,
-            network_aliases=[plan.network_alias] if plan.network_alias else None,
-        )
-        if plan.network_alias == "vllm":
-            server_job = job.id
-        sys.stdout.write(f"{plan.name}: {job.url}  ({plan.flavor}, ${prices[plan.flavor]:.2f}/hour)\n")
+    """Submit ``plans`` in order; when a later one fails, cancel the ones already running."""
+    secrets = [resolve_secrets(p.secrets, dict(os.environ), get_token()) for p in plans]
+    volumes = [[build_volume(api, m, s) for m, s in p.volumes.items()] for p in plans]
+    submitted: list[str] = []
+    try:
+        for plan, plan_secrets, plan_volumes in zip(plans, secrets, volumes, strict=True):
+            env = dict(plan.env)
+            if plan.network_group and submitted:
+                env["FORECASTER_SERVER_JOB"] = submitted[0]
+            job = api.run_job(
+                image=plan.image,
+                command=plan.command,
+                env=env,
+                secrets=plan_secrets,
+                flavor=plan.flavor,
+                timeout=f"{max(1, round(plan.timeout_hours * 60))}m",
+                name=plan.name,
+                labels={**plan.labels, "timeout_h": f"{plan.timeout_hours:g}"},
+                volumes=plan_volumes,
+                network_group=plan.network_group,
+                network_aliases=[plan.network_alias] if plan.network_alias else None,
+            )
+            submitted.append(job.id)
+            sys.stdout.write(f"{plan.name}: {job.url}  ({plan.flavor}, ${prices[plan.flavor]:.2f}/hour)\n")
+    except BaseException:
+        for job_id in submitted:
+            api.cancel_job(job_id=job_id)
+        raise
 
 
 def parse_args(argv: list[str] | None) -> tuple[argparse.Namespace, list[str]]:
@@ -296,13 +359,18 @@ def parse_args(argv: list[str] | None) -> tuple[argparse.Namespace, list[str]]:
         "the Hub datasets",
     )
     parser.add_argument("--model", help="rl only: the model to train and serve (default: the config's)")
+    parser.add_argument("--lora", help="eval only: a LoRA adapter (/outputs/... path) served beside the target model")
     parser.add_argument("--budget", type=float, default=BUDGET_USD, help="total HF Jobs spend cap, in USD")
     parser.add_argument("--dry-run", action="store_true", help="print the plans and their price; submit nothing")
     args, extra = parser.parse_known_args(argv)
     if args.kind == "eval" and args.split is None:
         parser.error("eval needs a split")
     if args.kind != "eval" and args.split is not None:
-        parser.error(f"unexpected argument {args.split!r}")
+        parser.error(f"unexpected argument {args.split!r}; Halo options take the --key=value form")
+    if args.model and args.kind != "rl":
+        parser.error("--model is for rl; eval takes the model as its first argument")
+    if args.lora and args.kind != "eval":
+        parser.error("--lora is for eval")
     return args, extra
 
 
@@ -323,10 +391,12 @@ def main(argv: list[str] | None = None) -> None:
         "timeout": args.timeout,
         "extra": extra,
     }
+    if args.kind != "eval":
+        require_staged(str(source), args.target)
     if args.kind == "sft":
         plans = build_sft_plans(config=args.target, **common)
     elif args.kind == "eval":
-        plans = build_eval_plans(model=args.target, split=args.split, **common)
+        plans = build_eval_plans(model=args.target, split=args.split, lora=args.lora, **common)
     else:
         model = args.model or yaml.safe_load((repo / args.target).read_text())["model_name_or_path"]
         plans = build_rl_plans(config=args.target, model=model, **common)

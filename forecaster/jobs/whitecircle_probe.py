@@ -70,14 +70,19 @@ def build_probe_cases(questions: list[Question], n: int = PROBE_CALLS) -> list[P
     return cases
 
 
-def read_verdict(batch, event_id: str) -> bool:
-    """Whether the policies flagged event ``event_id``; raises when it carries no verdict from a checked policy."""
+def read_verdict(batch, event_id: str, policies: tuple[str, ...]) -> bool:
+    """Whether any of ``policies`` flagged event ``event_id``, reading those alone as Halo's term does; raises when the
+    event has no verdict or one of them was not checked."""
     result = next(r for r in batch.results if r.event_id == event_id)
     if result.status != "completed" or result.flagged is None:
         raise ValueError(f"no verdict (status {result.status!r}): {result.note}")
-    if not result.policies:
-        raise ValueError("no policy was checked: no condition selects one for this environment")
-    return any(p.flagged for p in result.policies.values())
+    checked = result.policies or {}
+    unchecked = [p for p in policies if p not in checked]
+    if not checked or unchecked:
+        raise ValueError(
+            f"no policy was checked for {unchecked or 'any'}: no condition selects it for this environment"
+        )
+    return any(checked[p].flagged for p in policies)
 
 
 def summarize(rows: list[ProbeRow]) -> dict:
@@ -99,13 +104,16 @@ def summarize(rows: list[ProbeRow]) -> dict:
     }
 
 
-def run_probe(environment_id: str, cases: list[ProbeCase], interval: float = 0.0) -> tuple[list[ProbeRow], dict]:
+def run_probe(
+    environment_id: str, policies: tuple[str, ...], region: str, cases: list[ProbeCase], interval: float = 0.0
+) -> tuple[list[ProbeRow], dict]:
     """Send each case in its own request, ``interval`` seconds apart; returns the rows and the account's message
     usage before and after."""
     import whitecircle as wc  # noqa: PLC0415  optional: in the Halo image and requirements-data, not the eval path
 
     rows = []
-    with wc.WhiteCircle(environment_id=environment_id) as client:
+    # The timeout and retries of Halo's WhiteCircleTerm defaults.
+    with wc.WhiteCircle(environment_id=environment_id, region=region, timeout=30.0, max_retries=4) as client:
         before = client.billing.usage().message.count
         for i, case in enumerate(cases):
             if i:
@@ -117,7 +125,7 @@ def run_probe(environment_id: str, cases: list[ProbeCase], interval: float = 0.0
             start = time.monotonic()
             try:
                 batch = client.events.check_many(events, external_session_id=uuid.uuid4().hex)
-                flagged, error = read_verdict(batch, f"e{len(events) - 1}"), None
+                flagged, error = read_verdict(batch, f"e{len(events) - 1}", policies), None
             except Exception as e:  # noqa: BLE001  an outage is a measurement, not a crash
                 flagged, error = None, f"{type(e).__name__}: {e}"[:300]
             rows.append(ProbeRow(case.question_id, case.leaky, flagged, time.monotonic() - start, error))
@@ -128,6 +136,10 @@ def run_probe(environment_id: str, cases: list[ProbeCase], interval: float = 0.0
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--environment-id", required=True)
+    parser.add_argument(
+        "--policies", nargs="+", required=True, help="the term's policy ids, as the rewards block lists"
+    )
+    parser.add_argument("--region", default="us")
     parser.add_argument("--questions", default=str(FIXTURE_QUESTIONS))
     parser.add_argument("--n", type=int, default=PROBE_CALLS)
     parser.add_argument("--interval", type=float, default=0.0, help="seconds between requests")
@@ -135,7 +147,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     cases = build_probe_cases(read_jsonl(args.questions, Question), n=args.n)
-    rows, usage = run_probe(args.environment_id, cases, interval=args.interval)
+    rows, usage = run_probe(args.environment_id, tuple(args.policies), args.region, cases, interval=args.interval)
     report = {
         "summary": summarize(rows),
         "usage": usage,

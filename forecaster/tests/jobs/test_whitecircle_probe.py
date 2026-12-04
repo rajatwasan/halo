@@ -44,14 +44,14 @@ def _result(flagged, status="completed", policies=None, note=None):
 def test_verdict_reads_the_final_answer_event():
     batch = SimpleNamespace(results=[SimpleNamespace(event_id="e0"), _result(True)])
     batch.results[1].event_id = "e2"
-    assert probe.read_verdict(batch, "e2") is True
+    assert probe.read_verdict(batch, "e2", ("p",)) is True
 
 
 def test_verdict_without_a_checked_policy_raises():
     batch = SimpleNamespace(results=[_result(False, policies={})])
     batch.results[0].event_id = "e2"
     with pytest.raises(ValueError, match="no policy"):
-        probe.read_verdict(batch, "e2")
+        probe.read_verdict(batch, "e2", ("p",))
 
 
 def test_summary_reports_latency_quantiles_and_agreement():
@@ -74,4 +74,16 @@ def test_failed_event_names_the_api_note():
     batch = SimpleNamespace(results=[_result(None, status="failed", note="judge timed out")])
     batch.results[0].event_id = "e2"
     with pytest.raises(ValueError, match="judge timed out"):
-        probe.read_verdict(batch, "e2")
+        probe.read_verdict(batch, "e2", ("p",))
+
+
+def test_verdict_reads_only_the_listed_policies_and_refuses_an_unchecked_one():
+    batch = SimpleNamespace(
+        results=[
+            _result(True, policies={"ours": SimpleNamespace(flagged=False), "other": SimpleNamespace(flagged=True)})
+        ]
+    )
+    batch.results[0].event_id = "e2"
+    assert probe.read_verdict(batch, "e2", ("ours",)) is False
+    with pytest.raises(ValueError, match="missing"):
+        probe.read_verdict(batch, "e2", ("ours", "missing"))
