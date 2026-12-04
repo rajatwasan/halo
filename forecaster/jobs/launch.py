@@ -250,8 +250,10 @@ def spent_usd(jobs, prices: dict[str, float], now: datetime) -> float:
             hours = max(elapsed, int((job.labels or {}).get("timeout_min", 0)) / 60)
         elif job.durations is not None:
             hours = job.durations.running_secs / 3600
-        else:  # cancelled while running: no durations record, still billed
+        else:  # cancelled while running: billed, with no durations and at times no finish time, never past its timeout
             hours = ((getattr(job, "finished_at", None) or now) - job.started_at).total_seconds() / 3600
+            if "timeout_min" in (job.labels or {}):
+                hours = min(hours, int(job.labels["timeout_min"]) / 60)
         total += hours * _price(prices, job.flavor)
     return total
 

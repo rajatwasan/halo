@@ -290,3 +290,6 @@ def test_spent_charges_a_job_cancelled_while_running_from_start_to_finish():
     unfinished.finished_at = None
     assert launch.spent_usd([cancelled], {"h200": 5.0}, now) == pytest.approx(2.5)
     assert launch.spent_usd([unfinished], {"h200": 5.0}, now) == pytest.approx(1.0)
+    capped = _job("h200", "CANCELED", started_min_ago=600, timeout_h=0.75)
+    capped.finished_at = None
+    assert launch.spent_usd([capped], {"h200": 5.0}, now) == pytest.approx(3.75)
