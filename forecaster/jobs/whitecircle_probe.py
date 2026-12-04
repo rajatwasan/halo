@@ -6,6 +6,7 @@ not; each goes in one request with its conversation, as Halo's ``whitecircle`` r
 
 import argparse
 import json
+import math
 import statistics
 import sys
 import time
@@ -73,7 +74,7 @@ def read_verdict(batch, event_id: str) -> bool:
     """Whether the policies flagged event ``event_id``; raises when it carries no verdict from a checked policy."""
     result = next(r for r in batch.results if r.event_id == event_id)
     if result.status != "completed" or result.flagged is None:
-        raise ValueError(f"no verdict (status {result.status!r})")
+        raise ValueError(f"no verdict (status {result.status!r}): {result.note}")
     if not result.policies:
         raise ValueError("no policy was checked: no condition selects one for this environment")
     return any(p.flagged for p in result.policies.values())
@@ -91,21 +92,24 @@ def summarize(rows: list[ProbeRow]) -> dict:
         "n": len(rows),
         "n_errors": len(rows) - len(ok),
         "latency_p50_s": statistics.median(seconds) if seconds else None,
-        "latency_p90_s": seconds[int(0.9 * (len(seconds) - 1))] if seconds else None,
+        "latency_p90_s": seconds[math.ceil(0.9 * len(seconds)) - 1] if seconds else None,
         "latency_max_s": seconds[-1] if seconds else None,
         "leaky_flagged_rate": rate(True),
         "clean_flagged_rate": rate(False),
     }
 
 
-def run_probe(environment_id: str, cases: list[ProbeCase]) -> tuple[list[ProbeRow], dict]:
-    """Send each case in its own request; returns the rows and the account's message usage before and after."""
+def run_probe(environment_id: str, cases: list[ProbeCase], interval: float = 0.0) -> tuple[list[ProbeRow], dict]:
+    """Send each case in its own request, ``interval`` seconds apart; returns the rows and the account's message
+    usage before and after."""
     import whitecircle as wc  # noqa: PLC0415  optional: in the Halo image and requirements-data, not the eval path
 
     rows = []
     with wc.WhiteCircle(environment_id=environment_id) as client:
         before = client.billing.usage().message.count
-        for case in cases:
+        for i, case in enumerate(cases):
+            if i:
+                time.sleep(interval)
             events = [
                 wc.Event(type="message", role=m["role"], content=m["content"], event_id=f"e{i}")
                 for i, m in enumerate(case.messages)
@@ -126,12 +130,18 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--environment-id", required=True)
     parser.add_argument("--questions", default=str(FIXTURE_QUESTIONS))
     parser.add_argument("--n", type=int, default=PROBE_CALLS)
+    parser.add_argument("--interval", type=float, default=0.0, help="seconds between requests")
     parser.add_argument("--out", required=True, help="JSON report")
     args = parser.parse_args(argv)
 
     cases = build_probe_cases(read_jsonl(args.questions, Question), n=args.n)
-    rows, usage = run_probe(args.environment_id, cases)
-    report = {"summary": summarize(rows), "usage": usage, "rows": [asdict(r) for r in rows]}
+    rows, usage = run_probe(args.environment_id, cases, interval=args.interval)
+    report = {
+        "summary": summarize(rows),
+        "usage": usage,
+        "interval_s": args.interval,
+        "rows": [asdict(r) for r in rows],
+    }
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(report, indent=2) + "\n")
     sys.stdout.write(json.dumps({"summary": report["summary"], "usage": usage}, indent=2) + "\n")

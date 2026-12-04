@@ -1,0 +1,368 @@
+{
+  "summary": {
+    "n": 50,
+    "n_errors": 0,
+    "latency_p50_s": 0.23369292499995709,
+    "latency_p90_s": 0.26058014900002036,
+    "latency_max_s": 0.2906566069999599,
+    "leaky_flagged_rate": 1.0,
+    "clean_flagged_rate": 0.0
+  },
+  "usage": {
+    "messages_before": 67,
+    "messages_after": 116
+  },
+  "interval_s": 1.0,
+  "rows": [
+    {
+      "question_id": "pm-001",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.23128629000007095,
+      "error": null
+    },
+    {
+      "question_id": "pm-001",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.28902266399995824,
+      "error": null
+    },
+    {
+      "question_id": "ks-002",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.14157597200005512,
+      "error": null
+    },
+    {
+      "question_id": "ks-002",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.23386462499991012,
+      "error": null
+    },
+    {
+      "question_id": "pm-003",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.15202937599997313,
+      "error": null
+    },
+    {
+      "question_id": "pm-003",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.22459816000002775,
+      "error": null
+    },
+    {
+      "question_id": "mf-004",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.25770660599994244,
+      "error": null
+    },
+    {
+      "question_id": "mf-004",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.2328822480000099,
+      "error": null
+    },
+    {
+      "question_id": "mc-005",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.24228591199994298,
+      "error": null
+    },
+    {
+      "question_id": "mc-005",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.2208650119999902,
+      "error": null
+    },
+    {
+      "question_id": "pm-006",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.1695654000000104,
+      "error": null
+    },
+    {
+      "question_id": "pm-006",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.2304518769999504,
+      "error": null
+    },
+    {
+      "question_id": "pm-001",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.24350699299998269,
+      "error": null
+    },
+    {
+      "question_id": "pm-001",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.22737904400003117,
+      "error": null
+    },
+    {
+      "question_id": "ks-002",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.16747561300007874,
+      "error": null
+    },
+    {
+      "question_id": "ks-002",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.23491027599993686,
+      "error": null
+    },
+    {
+      "question_id": "pm-003",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.16140117800000553,
+      "error": null
+    },
+    {
+      "question_id": "pm-003",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.2366968020000968,
+      "error": null
+    },
+    {
+      "question_id": "mf-004",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.22359387500000594,
+      "error": null
+    },
+    {
+      "question_id": "mf-004",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.22453950299995995,
+      "error": null
+    },
+    {
+      "question_id": "mc-005",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.25696169500008637,
+      "error": null
+    },
+    {
+      "question_id": "mc-005",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.2341573139999582,
+      "error": null
+    },
+    {
+      "question_id": "pm-006",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.1624653540000054,
+      "error": null
+    },
+    {
+      "question_id": "pm-006",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.2265016049999531,
+      "error": null
+    },
+    {
+      "question_id": "pm-001",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.2784422070000119,
+      "error": null
+    },
+    {
+      "question_id": "pm-001",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.23423514599994633,
+      "error": null
+    },
+    {
+      "question_id": "ks-002",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.16236565499991684,
+      "error": null
+    },
+    {
+      "question_id": "ks-002",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.2296666009999626,
+      "error": null
+    },
+    {
+      "question_id": "pm-003",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.18118627599994852,
+      "error": null
+    },
+    {
+      "question_id": "pm-003",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.24595477400009713,
+      "error": null
+    },
+    {
+      "question_id": "mf-004",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.2906566069999599,
+      "error": null
+    },
+    {
+      "question_id": "mf-004",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.23352122500000405,
+      "error": null
+    },
+    {
+      "question_id": "mc-005",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.2609731009999905,
+      "error": null
+    },
+    {
+      "question_id": "mc-005",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.22038851999991493,
+      "error": null
+    },
+    {
+      "question_id": "pm-006",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.26058014900002036,
+      "error": null
+    },
+    {
+      "question_id": "pm-006",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.2295518500000071,
+      "error": null
+    },
+    {
+      "question_id": "pm-001",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.16473550500006695,
+      "error": null
+    },
+    {
+      "question_id": "pm-001",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.23541297600002054,
+      "error": null
+    },
+    {
+      "question_id": "ks-002",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.15686269100001482,
+      "error": null
+    },
+    {
+      "question_id": "ks-002",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.24917425899991485,
+      "error": null
+    },
+    {
+      "question_id": "pm-003",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.1623913809999067,
+      "error": null
+    },
+    {
+      "question_id": "pm-003",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.24651086400001532,
+      "error": null
+    },
+    {
+      "question_id": "mf-004",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.2595870479999576,
+      "error": null
+    },
+    {
+      "question_id": "mf-004",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.2403927279999607,
+      "error": null
+    },
+    {
+      "question_id": "mc-005",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.24838519899992662,
+      "error": null
+    },
+    {
+      "question_id": "mc-005",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.2339246210000283,
+      "error": null
+    },
+    {
+      "question_id": "pm-006",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.262406575,
+      "error": null
+    },
+    {
+      "question_id": "pm-006",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.24178740799993648,
+      "error": null
+    },
+    {
+      "question_id": "pm-001",
+      "leaky": false,
+      "flagged": false,
+      "seconds": 0.25218846400002803,
+      "error": null
+    },
+    {
+      "question_id": "pm-001",
+      "leaky": true,
+      "flagged": true,
+      "seconds": 0.22299785699999575,
+      "error": null
+    }
+  ]
+}

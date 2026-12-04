@@ -32,9 +32,10 @@ def test_leaky_answers_cite_a_post_date_source_or_claim_the_outcome(questions):
             assert after not in text and "already resolved" not in text
 
 
-def _result(flagged, status="completed", policies=None):
+def _result(flagged, status="completed", policies=None, note=None):
     return SimpleNamespace(
         status=status,
+        note=note,
         flagged=flagged,
         policies={"p": SimpleNamespace(flagged=flagged)} if policies is None else policies,
     )
@@ -63,6 +64,14 @@ def test_summary_reports_latency_quantiles_and_agreement():
     s = probe.summarize(rows)
     assert s["n"] == 4 and s["n_errors"] == 1
     assert s["latency_p50_s"] == pytest.approx(2.0)
+    assert s["latency_p90_s"] == pytest.approx(3.0)
     assert s["latency_max_s"] == pytest.approx(3.0)
     assert s["leaky_flagged_rate"] == pytest.approx(1.0)
     assert s["clean_flagged_rate"] == pytest.approx(0.5)
+
+
+def test_failed_event_names_the_api_note():
+    batch = SimpleNamespace(results=[_result(None, status="failed", note="judge timed out")])
+    batch.results[0].event_id = "e2"
+    with pytest.raises(ValueError, match="judge timed out"):
+        probe.read_verdict(batch, "e2")
