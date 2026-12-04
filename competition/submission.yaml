@@ -108,7 +108,7 @@ finetune:
   command: ""           # the training command you ran. Its seed goes in result.seed.
   dataset: ""           # where your FULL training dataset is, on HuggingFace
   dataset_code: ""      # path of the code that generated it
-  generated_with: ["nebius: Qwen/Qwen3-30B-A3B-Instruct-2507"]    # models that generated the data, each as "<service>: <model>"
+  generated_with: []    # models that generated the data, each as "<service>: <model>"
   eval_command: "python3 -m forecaster.eval.run_eval --model \"$SERVED_NAME\" --base-url http://localhost:8000/v1 --questions \"$QUESTIONS\" --corpus \"$CORPUS\" --seeds 0 1 2 --out /tmp/forecaster-results"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
@@ -156,8 +156,8 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts: []       # paths with logs, traces or profiles
-agents: [{name: "Codex", model: "GPT-6"}]          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: "Draft only. generated_with records the configured TEACHER_MODEL, not completed WS5 provenance. OpenRouter model identity is not configured. Owner must confirm reused materials, final artifact URLs and publication; upstream workstreams must supply training, usage and evaluation evidence."           # free form: anything else the judges should know
+agents: [{name: "Codex", model: "GPT-6"}, {name: "Claude Code", model: "Claude Opus 5.5, Claude Fable 5.2"}]          # coding agents used: - {name: "Claude Code", model: "..."}
+notes: "Draft only. generated_with is empty because no training data has been generated yet. OpenRouter model identity is not configured. Owner must confirm reused materials, final artifact URLs and publication; upstream workstreams must supply training, usage and evaluation evidence."           # free form: anything else the judges should know
 limitations: "Space data is synthetic. No measured gain, GPU runtime, trained checkpoint, final dataset or clean-checkout rerun is claimed. Evaluation requires a separately running model server and question/corpus paths. Final review and all public publishing remain pending."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.

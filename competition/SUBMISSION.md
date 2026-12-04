@@ -32,7 +32,7 @@ The final run.command, artifact revisions, hardware and clean-checkout evidence 
 ## What it builds on
 
 The owner's reused-work disclosure remains pending. The Space writeup lists planned third-party
-materials; generated_with records the configured Nebius teacher pending WS5 provenance.
+materials; generated_with stays empty until the teacher run produces the training data.
 
 ## Limits
 
