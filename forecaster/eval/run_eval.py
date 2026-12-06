@@ -73,6 +73,7 @@ def main(
     temperature: float = 0.7,
     api_key_env: str | None = None,
     client=None,
+    max_tokens: int | None = 4096,
 ) -> dict:
     """Run and score every question for every seed; returns the summary it writes to ``summary.json``.
 
@@ -93,7 +94,14 @@ def main(
             by_seed[seed] = list(
                 pool.map(
                     lambda q, seed=seed: run_episode(
-                        client, model, q, indexes[q.id], seed, temperature=temperature, search=search
+                        client,
+                        model,
+                        q,
+                        indexes[q.id],
+                        seed,
+                        temperature=temperature,
+                        search=search,
+                        max_tokens=max_tokens,
                     ),
                     qs,
                 )
@@ -111,6 +119,7 @@ def main(
             "seeds": list(seeds),
             "search": search,
             "temperature": temperature,
+            "max_tokens": max_tokens,
         },
         "n_questions": len(qs),
         "n_empty_corpus": sum(1 for q in qs if len(indexes[q.id]) == 0),
@@ -134,6 +143,7 @@ def cli(argv: list[str] | None = None) -> dict:
     parser.add_argument("--no-search", dest="search", action="store_false", help="Ablation: no tools, question only.")
     parser.add_argument("--concurrency", type=int, default=DEFAULT_CONCURRENCY)
     parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--max-tokens", type=int, default=4096, help="Per-turn generation cap (thinking included).")
     parser.add_argument("--api-key-env", default=None, help="Env var holding the endpoint's API key, if it needs one.")
     args = parser.parse_args(argv)
     return main(**vars(args))

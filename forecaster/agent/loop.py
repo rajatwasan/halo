@@ -100,6 +100,7 @@ def run_episode(
     max_turns: int = MAX_TURNS,
     temperature: float = 0.7,
     search: bool = True,
+    max_tokens: int | None = None,
 ) -> Trajectory:
     """Run one episode on ``q`` and return its trajectory; never raises on a model or endpoint failure.
 
@@ -107,12 +108,15 @@ def run_episode(
     ``max_turns`` (still calling tools on the last of ``max_turns`` requests, which asks for the answer with
     ``FINAL_TURN_PROMPT`` and ``tool_choice="none"``) or ``error`` (the endpoint failed).
     ``search=False`` is the no-search ablation: no tools are offered and ``index`` is not read.
+    ``max_tokens`` caps each turn's generation; without it a turn can run to the client's timeout.
     """
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT if search else NO_SEARCH_SYSTEM_PROMPT},
         {"role": "user", "content": render_question(q)},
     ]
     request = {"model": model, "temperature": temperature, "seed": seed}
+    if max_tokens is not None:
+        request["max_tokens"] = max_tokens
     if search:
         request["tools"] = TOOLS
     n_tool_calls = 0

@@ -295,3 +295,12 @@ def test_loop_reads_vllm_reasoning_field(fed):
     message.choices[0].message.reasoning = "vLLM names it reasoning."
     traj = run_episode(ScriptedClient([message]), "m", q, index, seed=0)
     assert traj.messages[-1]["reasoning_content"] == "vLLM names it reasoning."
+
+
+@pytest.mark.parametrize("cap", [None, 512])
+def test_max_tokens_is_sent_only_when_set(fed, cap):
+    q, _ = fed
+    client = ScriptedClient([turn("<probability>0.5</probability>")])
+    run_episode(client, "m", q, None, 0, search=False, max_tokens=cap)
+    assert client.requests[0].get("max_tokens") == cap
+    assert ("max_tokens" in client.requests[0]) is (cap is not None)
