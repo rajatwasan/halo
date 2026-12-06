@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Serve the model the eval scores, from the halo:vllm-0.32.0 image, with the parsers and chat template the Gemma 4
 # RL recipe trains under. The eval's --model is SERVED_NAME (default: MODEL); a LoRA adapter at LORA_PATH is served
-# under SERVED_NAME beside its base. DRY_RUN=1 prints the command instead of running it.
+# under SERVED_NAME beside its base. Arguments are appended to `vllm serve` (the RL rollout server's weight-transfer
+# flags). DRY_RUN=1 prints the command instead of running it.
 set -euo pipefail
 
 MODEL="${MODEL:-google/gemma-4-26B-A4B-it}"
@@ -27,6 +28,7 @@ if [[ -n "${LORA_PATH:-}" ]]; then
 else
   cmd+=(--served-model-name "$SERVED_NAME")
 fi
+cmd+=("$@")
 
 if [[ -n "${DRY_RUN:-}" ]]; then
   echo "${cmd[@]}"

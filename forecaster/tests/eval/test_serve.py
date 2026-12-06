@@ -38,3 +38,15 @@ def test_serve_lora_adapter_under_its_own_name():
     assert argv[argv.index("--lora-modules") + 1] == "gemma4-forecaster-sft=/ckpt/adapter"
     assert argv[argv.index("--port") + 1] == "8100"
     assert "--served-model-name" not in argv
+
+
+def test_serve_appends_extra_flags_for_the_rl_rollout_server():
+    result = subprocess.run(
+        ["bash", str(SERVE), "--return-tokens-as-token-ids", "--logprobs-mode", "processed_logprobs"],
+        env={"PATH": os.environ["PATH"], "DRY_RUN": "1"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    argv = result.stdout.split()
+    assert argv[-3:] == ["--return-tokens-as-token-ids", "--logprobs-mode", "processed_logprobs"]

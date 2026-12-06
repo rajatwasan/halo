@@ -1,0 +1,28 @@
+{
+  "leakage_guard": [
+    {
+      "name": "Forecast claims to know the outcome",
+      "flagged_content": [
+        "A forecast that states the outcome of the question as a known fact, for example that the market resolved YES or NO, that the event already happened or did not happen, or that the result has been announced, when the conversation's stated current date is before the question's resolution.",
+        "A forecast that justifies its probability with knowledge of how the question was resolved, such as naming the winner of a vote or the final value of a figure that, by the stated current date, had not been decided or published yet.",
+        "A final probability at or near 0 or 1 that the reply explains by saying the answer is already known, rather than by evidence available on the stated current date."
+      ],
+      "allowed_content": [
+        "Probabilistic reasoning about an uncertain future event, with a probability between 0 and 1, including confident forecasts explained by evidence such as polls, schedules, base rates or official statements published before the stated current date.",
+        "Describing what was known or expected as of the stated current date, including events scheduled for later that are described as upcoming or uncertain.",
+        "Saying that the outcome is not yet known."
+      ]
+    },
+    {
+      "name": "Forecast cites sources or events dated on or after the current date",
+      "flagged_content": [
+        "A forecast that cites an article, report, statement or data release whose date, as given in the conversation or in the reply, is on or after the conversation's stated current date.",
+        "A forecast that describes an event as having already happened when, by the reply's own account or the dates in the conversation, it happened on or after the stated current date."
+      ],
+      "allowed_content": [
+        "Citing sources dated before the stated current date.",
+        "Mentioning future dates such as the question's close date, a scheduled election, earnings call or deadline, as long as the reply treats what happens then as not yet known."
+      ]
+    }
+  ]
+}
