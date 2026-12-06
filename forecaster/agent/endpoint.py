@@ -14,7 +14,8 @@ from types import SimpleNamespace
 
 logger = logging.getLogger(__name__)
 
-RETRY_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504})
+# 529 is "overloaded" on Nebius and several other OpenAI-compatible hosts.
+RETRY_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
 
 
 class ChatEndpoint:

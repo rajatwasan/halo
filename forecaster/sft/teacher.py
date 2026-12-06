@@ -19,6 +19,7 @@ from forecaster.agent.endpoint import ChatEndpoint
 from forecaster.agent.loop import run_episode
 from forecaster.eval.run_eval import build_indexes
 from forecaster.schema import Doc, Question, Trajectory, read_jsonl
+from forecaster.sft.spend import SpendMeter
 
 logger = logging.getLogger(__name__)
 
@@ -104,12 +105,18 @@ def main(
     concurrency: int = 16,
     temperature: float = 0.7,
     client=None,
+    max_spend: float | None = None,
+    prompt_price: float = 0.0,
+    completion_price: float = 0.0,
 ) -> dict:
     """Roll the teacher out ``rollouts`` times on each train question (seeds ``0..rollouts-1``) into ``out``, and
     with ``probe_out`` run the no-search probe ``probe_rollouts`` times. Returns the run's counts."""
     qs = resolve_train_questions(read_jsonl(questions, Question), max_questions)
     if client is None:
         client = ChatEndpoint(base_url, api_key=os.environ[api_key_env])
+    if max_spend is not None:
+        # Once the ceiling is reached every remaining episode fails unwritten, so a later run resumes them.
+        client = SpendMeter(client, prompt_price, completion_price, max_spend)
     logger.info("Teacher %s on %d train questions, %d rollouts each", model, len(qs), rollouts)
 
     indexes = build_indexes(qs, read_jsonl(corpus, Doc))
@@ -127,6 +134,9 @@ def main(
         "skipped": skipped,
         "errors": errors,
     }
+    if max_spend is not None:
+        stats["metered_spend"] = round(client.spent, 2)
+        logger.info("Metered spend after rollouts: $%.2f of $%.2f", client.spent, max_spend)
     if probe_out:
         stats["probe_written"], stats["probe_skipped"], stats["probe_errors"] = _run_jobs(
             Path(probe_out),
@@ -135,6 +145,8 @@ def main(
             lambda q, seed: run_episode(client, model, q, None, seed, temperature=temperature, search=False),
             concurrency,
         )
+    if max_spend is not None:
+        stats["metered_spend"] = round(client.spent, 2)
     return stats
 
 
@@ -152,6 +164,9 @@ def cli(argv: list[str] | None = None) -> dict:
     parser.add_argument("--probe-rollouts", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=16)
     parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--max-spend", type=float, help="Stop sending requests once this many dollars are metered.")
+    parser.add_argument("--prompt-price", type=float, default=0.0, help="Dollars per prompt token, for --max-spend.")
+    parser.add_argument("--completion-price", type=float, default=0.0, help="Dollars per completion token.")
     args = parser.parse_args(argv)
     if not args.model:
         parser.error("--model is required when TEACHER_MODEL is unset")

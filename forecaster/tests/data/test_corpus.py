@@ -231,3 +231,13 @@ def test_long_document_is_capped_before_the_audit(pipeline):
     provider.fetch.return_value = iter([replace(article(question), text="x" * (build.MAX_DOC_CHARS + 5))])
     build.main(str(source), str(output), "firecrawl")
     assert len(auditor.filter.call_args.args[1][0].text) == build.MAX_DOC_CHARS
+
+
+@pytest.mark.parametrize(
+    "url", ["https://polymarket.com/event/x", "https://www.metaculus.com/questions/1/", "https://kalshi.com/markets/x"]
+)
+def test_prediction_market_pages_never_enter_the_corpus(pipeline, url):
+    question, source, output, provider, _ = pipeline
+    provider.fetch.return_value = iter([replace(article(question), url=url)])
+    build.main(str(source), str(output), "firecrawl")
+    assert read_jsonl(output, Doc) == []

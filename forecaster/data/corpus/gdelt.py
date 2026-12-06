@@ -24,6 +24,11 @@ class GdeltProvider:
         self.session = session if session is not None else requests.Session()
         self._last_discovery = 0.0
 
+    @classmethod
+    def from_env(cls):
+        """GDELT takes no key; the builder constructs every provider this way."""
+        return cls()
+
     def _discover(self, params: dict) -> list:
         for attempt in range(DISCOVERY_ATTEMPTS):
             time.sleep(max(0.0, self._last_discovery + DISCOVERY_INTERVAL - time.monotonic()))

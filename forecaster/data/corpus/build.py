@@ -6,17 +6,27 @@ import logging
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
 from forecaster.data.corpus.audit import Auditor, QueryClient
 from forecaster.data.corpus.firecrawl import CreditBudgetExceeded, FirecrawlProvider
 from forecaster.data.corpus.gdelt import GdeltProvider
+from forecaster.data.corpus.tavily import TavilyProvider
 from forecaster.schema import Doc, Question, read_jsonl, write_jsonl
 
 logger = logging.getLogger(__name__)
 # The agent reads at most READ_MAX_CHARS of a page, and the audit sends whole documents to the model.
 MAX_DOC_CHARS = 20_000
+PROVIDERS = {"firecrawl": FirecrawlProvider, "gdelt": GdeltProvider, "tavily": TavilyProvider}
+# A market's own page, fetched after resolution, states the outcome whatever date it carries.
+MARKET_DOMAINS = ("polymarket.com", "kalshi.com", "manifold.markets", "metaculus.com", "predictit.org")
+
+
+def _is_market_page(url: str) -> bool:
+    host = urlsplit(url).hostname or ""
+    return any(host == domain or host.endswith("." + domain) for domain in MARKET_DOMAINS)
 
 
 def _write_checkpoint(path, questions, docs, completed, provider, auditor, status, errors):
@@ -65,6 +75,7 @@ def _eligible(doc, question, seen):
         and doc.published_date < question.forecast_date
         and bool(doc.text.strip())
         and doc.url.startswith(("https://", "http://"))
+        and not _is_market_page(doc.url)
         and doc.url not in seen
     )
 
@@ -85,8 +96,8 @@ def main(
     A question whose queries, fetch or audit fail keeps no documents. The build raises once more than
     max_errors questions have failed. resume continues an earlier output, retrying its failed questions.
     """
-    if provider not in {"firecrawl", "gdelt"}:
-        raise ValueError("provider must be firecrawl or gdelt")
+    if provider not in PROVIDERS:
+        raise ValueError("provider must be firecrawl, gdelt or tavily")
     if max_docs < 1 or queries_per_q < 1 or max_errors < 0 or checkpoint_every < 1:
         raise ValueError("max_docs, queries_per_q and checkpoint_every must be positive and max_errors non-negative")
     path = Path(out_path)
@@ -111,7 +122,7 @@ def main(
     try:
         client = QueryClient.from_env() if questions else None
         auditor = Auditor(client=client)
-        collector = FirecrawlProvider.from_env() if provider == "firecrawl" else GdeltProvider()
+        collector = PROVIDERS[provider].from_env()
         for question in questions:
             if question.id in completed:
                 continue
@@ -160,7 +171,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--questions", required=True)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--provider", choices=["firecrawl", "gdelt"], required=True)
+    parser.add_argument("--provider", choices=sorted(PROVIDERS), required=True)
     parser.add_argument("--max-docs", type=int, default=30)
     parser.add_argument("--queries-per-q", type=int, default=4)
     parser.add_argument("--max-errors", type=int, default=0, help="Questions that may fail before the build stops")
