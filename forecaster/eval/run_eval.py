@@ -74,6 +74,7 @@ def main(
     api_key_env: str | None = None,
     client=None,
     max_tokens: int | None = 4096,
+    final_nudge: bool = True,
 ) -> dict:
     """Run and score every question for every seed; returns the summary it writes to ``summary.json``.
 
@@ -102,6 +103,7 @@ def main(
                         temperature=temperature,
                         search=search,
                         max_tokens=max_tokens,
+                        final_nudge=final_nudge,
                     ),
                     qs,
                 )
@@ -120,6 +122,7 @@ def main(
             "search": search,
             "temperature": temperature,
             "max_tokens": max_tokens,
+            "final_nudge": final_nudge,
         },
         "n_questions": len(qs),
         "n_empty_corpus": sum(1 for q in qs if len(indexes[q.id]) == 0),
@@ -144,6 +147,12 @@ def cli(argv: list[str] | None = None) -> dict:
     parser.add_argument("--concurrency", type=int, default=DEFAULT_CONCURRENCY)
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--max-tokens", type=int, default=4096, help="Per-turn generation cap (thinking included).")
+    parser.add_argument(
+        "--no-final-nudge",
+        dest="final_nudge",
+        action="store_false",
+        help="Play the last turn as the RL environment does: no final-answer prompt, tools still offered.",
+    )
     parser.add_argument("--api-key-env", default=None, help="Env var holding the endpoint's API key, if it needs one.")
     args = parser.parse_args(argv)
     return main(**vars(args))

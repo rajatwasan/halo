@@ -101,6 +101,7 @@ def run_episode(
     temperature: float = 0.7,
     search: bool = True,
     max_tokens: int | None = None,
+    final_nudge: bool = True,
 ) -> Trajectory:
     """Run one episode on ``q`` and return its trajectory; never raises on a model or endpoint failure.
 
@@ -109,6 +110,8 @@ def run_episode(
     ``FINAL_TURN_PROMPT`` and ``tool_choice="none"``) or ``error`` (the endpoint failed).
     ``search=False`` is the no-search ablation: no tools are offered and ``index`` is not read.
     ``max_tokens`` caps each turn's generation; without it a turn can run to the client's timeout.
+    ``final_nudge=False`` plays the last turn as the RL environment does: no ``FINAL_TURN_PROMPT`` and tools still
+    offered, so an agent still calling tools there ends ``max_turns``.
     """
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT if search else NO_SEARCH_SYSTEM_PROMPT},
@@ -124,12 +127,12 @@ def run_episode(
     finish = "max_turns"
     for turn in range(max_turns):
         final = turn == max_turns - 1
-        if final and search:
+        if final and search and final_nudge:
             messages.append({"role": "user", "content": FINAL_TURN_PROMPT})
         try:
             # Reasoning stays in the trajectory for distillation but is not replayed to the endpoint.
             sent = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
-            extra = {"tool_choice": "none"} if final and search else {}
+            extra = {"tool_choice": "none"} if final and search and final_nudge else {}
             response = client.chat.completions.create(messages=sent, **request, **extra)
             message = response.choices[0].message
         except Exception as e:

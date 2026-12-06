@@ -304,3 +304,14 @@ def test_max_tokens_is_sent_only_when_set(fed, cap):
     run_episode(client, "m", q, None, 0, search=False, max_tokens=cap)
     assert client.requests[0].get("max_tokens") == cap
     assert ("max_tokens" in client.requests[0]) is (cap is not None)
+
+
+def test_without_the_final_nudge_the_last_turn_is_sent_as_the_rl_environment_sends_it(fed):
+    q, index = fed
+    calls = [turn(tool_calls=[tool_call("search", {"query": "fed"})]) for _ in range(5)]
+    client = ScriptedClient([*calls, turn("Low.\n<probability>0.2</probability>")])
+    traj = run_episode(client, "m", q, index, 0, final_nudge=False)
+    assert traj.finish == "answer"
+    last = client.requests[-1]
+    assert "tool_choice" not in last and last["tools"] == TOOLS
+    assert all(m["content"] != FINAL_TURN_PROMPT for m in last["messages"] if m["role"] == "user")
