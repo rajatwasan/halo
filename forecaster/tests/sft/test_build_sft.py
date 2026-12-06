@@ -216,9 +216,9 @@ def test_export_matches_halo_sft_schema(questions, tmp_path):
     assert json.loads(row["tools"]) == TOOLS
     assert row["question_id"] == "pm-001"
     roles = [m["role"] for m in row["messages"]]
-    # The final-turn nudge is dropped: the template would close the model turn before it with a <turn|> the teacher
-    # never wrote, trained right after a tool reply.
-    assert roles == ["system", "user", "assistant", "tool", "assistant", "tool", "assistant"]
+    # The final-turn nudge stays: the eval and RL loops send it, so the student must have seen it.
+    assert roles == ["system", "user", "assistant", "tool", "assistant", "tool", "user", "assistant"]
+    assert row["messages"][6]["content"] == FINAL_TURN_PROMPT
     # The template writes a call turn's text after its tool replies, so it is not trained there.
     assert row["messages"][4]["content"] == ""
     assert all(set(m) <= {"role", "content", "tool_calls", "tool_call_id", "name"} for m in row["messages"])
@@ -239,8 +239,8 @@ def test_export_matches_halo_sft_schema(questions, tmp_path):
     assert '<|tool_call>call:search{query:<|"|>fed cut<|"|>}<tool_call|>' in text
     assert '<|tool_call>call:read{url:<|"|>https://e.com/a<|"|>}<tool_call|>' in text
     assert "<|tool_response>response:search{value:" in text
-    assert text.rstrip().endswith("<tool_response|>Futures imply a low chance.\n<probability>0.2</probability><turn|>")
-    assert text.count("<turn|>") == 3  # system, question, and the one model turn
+    assert text.rstrip().endswith("<|turn>model\nFutures imply a low chance.\n<probability>0.2</probability><turn|>")
+    assert text.count("<turn|>") == 5  # system, question, the tool-calling model turn, the nudge, the answer
     assert "Reading the top hit." not in text
     assert "null" not in text and "None" not in text
     assert text == _render(row)

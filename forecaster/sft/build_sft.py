@@ -14,7 +14,7 @@ from pathlib import Path
 
 from huggingface_hub import HfApi
 
-from forecaster.agent.prompt import FINAL_TURN_PROMPT, TOOLS
+from forecaster.agent.prompt import TOOLS
 from forecaster.agent.tools import NO_RESULTS
 from forecaster.schema import Question, Trajectory, read_jsonl, write_jsonl
 
@@ -175,10 +175,9 @@ def export_rows(trajs: list[Trajectory]) -> list[dict]:
                 f"Trajectory {t.question_id} seed {t.seed} finished '{t.finish}'; only answered episodes are "
                 f"exported (filter them with select)."
             )
-        # Without the final-turn nudge the answer continues the model turn after the tool replies; with it, the
-        # template would close that turn with a <turn|> the teacher never wrote.
-        kept = [m for m in t.messages if not (m["role"] == "user" and m["content"] == FINAL_TURN_PROMPT)]
-        messages = [_sft_message(m, i == len(kept) - 1) for i, m in enumerate(kept)]
+        # The final-turn nudge stays in the row: the eval and RL loops send it, and a student trained without it
+        # answered that turn with nothing (66 of 180 test episodes).
+        messages = [_sft_message(m, i == len(t.messages) - 1) for i, m in enumerate(t.messages)]
         rows.append({"question_id": t.question_id, "messages": messages, "tools": tools_json})
     return rows
 
