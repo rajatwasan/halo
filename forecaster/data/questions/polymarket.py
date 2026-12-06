@@ -2,8 +2,9 @@
 
 import json
 import logging
-from datetime import UTC, date, datetime, time
-from urllib.error import HTTPError
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, time, timedelta
+from urllib.error import HTTPError, URLError
 
 from forecaster.data.questions.records import build_question, parse_datetime, sample_forecast_date
 from forecaster.data.questions.transport import get_json
@@ -13,7 +14,10 @@ logger = logging.getLogger(__name__)
 
 GAMMA_URL = "https://gamma-api.polymarket.com/markets"
 CLOB_URL = "https://clob.polymarket.com/prices-history"
-PAGE_SIZE = 500
+PAGE_SIZE = 100
+# The CLOB rejects a prices-history range much longer than two weeks.
+HISTORY_WINDOW = timedelta(days=14)
+HISTORY_WORKERS = 8
 
 
 def _list(value) -> list:
@@ -28,21 +32,10 @@ def _list(value) -> list:
 def _category(market: dict) -> str:
     if market.get("category"):
         return str(market["category"])
-    tags = market.get("tags")
-    if tags is None:
-        try:
-            tags = get_json(f"{GAMMA_URL}/{market['id']}/tags")
-        except HTTPError as error:
-            if error.code != 404:
-                raise
-            return "unknown"
-    if not isinstance(tags, list):
-        raise ValueError("Polymarket tags response must be a list")
-    broad_categories = {"politics", "sports", "crypto", "economics", "finance", "science", "technology", "culture"}
-    for tag in tags:
-        if isinstance(tag, dict) and str(tag.get("slug", "")).lower() in broad_categories:
-            return str(tag.get("label") or tag["slug"])
-    return "unknown"
+    labels = [
+        str(tag.get("label") or tag.get("slug") or "") for tag in market.get("tags") or [] if isinstance(tag, dict)
+    ]
+    return " ".join(filter(None, labels)) or "unknown"
 
 
 def _binary_outcome(market: dict, fresh: bool) -> tuple[int, int | None] | None:
@@ -76,7 +69,7 @@ def _history(token_id: str, opened: datetime, forecast: date) -> list[tuple[date
             CLOB_URL,
             {
                 "market": token_id,
-                "startTs": int(opened.timestamp()),
+                "startTs": max(int(opened.timestamp()), cutoff - int(HISTORY_WINDOW.total_seconds())),
                 "endTs": cutoff - 1,
                 "fidelity": 60,
             },
@@ -114,6 +107,8 @@ def parse_market(market: dict, *, fresh: bool = False) -> Question | None:
     tokens = _list(market.get("clobTokenIds"))
     if not market_id or opened is None or closed is None or resolved is None or len(tokens) != 2:
         return None
+    # A market that resolves before its scheduled end stops being a forecast at resolution.
+    closed = min(closed, resolved)
     try:
         forecast = sample_forecast_date(opened.date(), closed.date(), f"polymarket:{market_id}")
     except ValueError:
@@ -135,30 +130,37 @@ def parse_market(market: dict, *, fresh: bool = False) -> Question | None:
     )
 
 
-def _fetch(*, fresh: bool, since: date | None, until: date) -> list[Question]:
-    questions = []
-    offset = 0
-    seen = set()
+def _parse_tolerant(market: dict, fresh: bool) -> Question | None:
+    try:
+        return parse_market(market, fresh=fresh)
+    except (URLError, TimeoutError, ValueError) as error:
+        logger.warning("Dropping Polymarket market %s: %s", market.get("id"), type(error).__name__)
+        return None
+
+
+def _fetch(*, fresh: bool, since: date | None, until: date, min_volume: float) -> list[Question]:
+    candidates = []
+    cursor = None
+    seen_cursors = set()
     while True:
         params = {
             "closed": str(not fresh).lower(),
             "limit": PAGE_SIZE,
-            "offset": offset,
             "order": "id",
             "ascending": "true",
+            "include_tag": "true",
+            "volume_num_min": min_volume,
+            "after_cursor": cursor,
         }
         if fresh:
-            params.update(active="true", end_date_max=until.isoformat())
-        markets = get_json(GAMMA_URL, params)
-        if not isinstance(markets, list):
-            raise ValueError("Polymarket markets response must be a list")
-        if not markets:
-            break
-        new_ids = {str(market.get("id")) for market in markets if isinstance(market, dict)} - seen
-        if not new_ids:
-            raise ValueError("Polymarket pagination repeated a page")
-        seen.update(new_ids)
-        for market in markets:
+            params.update(active="true", end_date_max=f"{until.isoformat()}T23:59:59Z")
+        else:
+            # Early resolutions close before endDate, so endDate bounds the resolution day from above.
+            params["end_date_min"] = f"{since.isoformat()}T00:00:00Z"
+        payload = get_json(f"{GAMMA_URL}/keyset", params)
+        if not isinstance(payload, dict) or not isinstance(payload.get("markets"), list):
+            raise ValueError("Polymarket keyset response has no markets list")
+        for market in payload["markets"]:
             if not isinstance(market, dict):
                 continue
             resolved = parse_datetime(
@@ -166,20 +168,26 @@ def _fetch(*, fresh: bool, since: date | None, until: date) -> list[Question]:
             )
             if resolved is None or resolved.date() > until or (since is not None and resolved.date() < since):
                 continue
-            question = parse_market(market, fresh=fresh)
-            if question is not None:
-                questions.append(question)
-        offset += len(markets)
-        if len(markets) < PAGE_SIZE:
+            candidates.append(market)
+        cursor = payload.get("next_cursor")
+        if len(seen_cursors) % 100 == 0:
+            logger.info("Polymarket listing: %d pages, %d candidates", len(seen_cursors), len(candidates))
+        if not cursor or not payload["markets"]:
             break
-    return questions
+        if cursor in seen_cursors:
+            raise ValueError("Polymarket pagination repeated a cursor")
+        seen_cursors.add(cursor)
+    logger.info("Polymarket: reading price history for %d candidates", len(candidates))
+    with ThreadPoolExecutor(HISTORY_WORKERS) as pool:
+        parsed = pool.map(lambda market: _parse_tolerant(market, fresh), candidates)
+        return [question for question in parsed if question is not None]
 
 
-def fetch_resolved(since: date, until: date) -> list[Question]:
+def fetch_resolved(since: date, until: date, min_volume: float = 100) -> list[Question]:
     """Fetch clean binary resolutions in the inclusive UTC date range."""
-    return _fetch(fresh=False, since=since, until=until)
+    return _fetch(fresh=False, since=since, until=until, min_volume=min_volume)
 
 
-def fetch_open(resolving_before: date) -> list[Question]:
+def fetch_open(resolving_before: date, min_volume: float = 100) -> list[Question]:
     """Fetch open binary markets whose scheduled close is on or before the bound."""
-    return _fetch(fresh=True, since=None, until=resolving_before)
+    return _fetch(fresh=True, since=None, until=resolving_before, min_volume=min_volume)

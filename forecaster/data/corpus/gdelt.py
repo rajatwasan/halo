@@ -1,7 +1,9 @@
 """GDELT DOC 2.0 discovery and article extraction before each forecast cutoff."""
 
 import hashlib
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import requests
@@ -10,10 +12,45 @@ import trafilatura
 from forecaster.data.corpus.dates import parse_published
 from forecaster.schema import Doc, Question
 
+# GDELT refuses more than one discovery request every five seconds.
+DISCOVERY_INTERVAL = 5.5
+DISCOVERY_ATTEMPTS = 6
+PAGE_TIMEOUT = 20
+PAGE_WORKERS = 8
+
 
 class GdeltProvider:
     def __init__(self, session=None):
         self.session = session if session is not None else requests.Session()
+        self._last_discovery = 0.0
+
+    def _discover(self, params: dict) -> list:
+        for attempt in range(DISCOVERY_ATTEMPTS):
+            time.sleep(max(0.0, self._last_discovery + DISCOVERY_INTERVAL - time.monotonic()))
+            try:
+                response = self.session.get("https://api.gdeltproject.org/api/v2/doc/doc", params=params, timeout=60)
+            except requests.RequestException:
+                raise RuntimeError("GDELT discovery request failed") from None
+            finally:
+                self._last_discovery = time.monotonic()
+            if response.status_code != 429 or attempt == DISCOVERY_ATTEMPTS - 1:
+                break
+        if not 200 <= response.status_code < 300:
+            raise RuntimeError(f"GDELT discovery returned HTTP {response.status_code}")
+        try:
+            listing = response.json()
+        except ValueError:
+            raise RuntimeError("GDELT discovery returned invalid JSON") from None
+        if not isinstance(listing, dict) or not isinstance(listing.get("articles", []), list):
+            raise RuntimeError("GDELT discovery returned an invalid article list")
+        return listing.get("articles", [])
+
+    def _page(self, url: str) -> str | None:
+        try:
+            page = self.session.get(url, timeout=PAGE_TIMEOUT)
+        except requests.RequestException:
+            return None
+        return page.text if 200 <= page.status_code < 300 else None
 
     def fetch(self, question: Question, queries: list[str], max_docs: int = 30) -> Iterator[Doc]:
         if max_docs <= 0:
@@ -32,37 +69,24 @@ class GdeltProvider:
                 "enddatetime": f"{end:%Y%m%d}235959",
                 "sort": "HybridRel",
             }
-            try:
-                response = self.session.get("https://api.gdeltproject.org/api/v2/doc/doc", params=params, timeout=60)
-            except requests.RequestException:
-                raise RuntimeError("GDELT discovery request failed") from None
-            if not 200 <= response.status_code < 300:
-                raise RuntimeError(f"GDELT discovery returned HTTP {response.status_code}")
-            try:
-                listing = response.json()
-            except ValueError:
-                raise RuntimeError("GDELT discovery returned invalid JSON") from None
-            if not isinstance(listing, dict) or not isinstance(listing.get("articles", []), list):
-                raise RuntimeError("GDELT discovery returned an invalid article list")
-            for article in listing.get("articles", []):
-                if not isinstance(article, dict):
+            articles = []
+            for article in self._discover(params):
+                url = article.get("url") if isinstance(article, dict) else None
+                if isinstance(url, str) and url.startswith(("https://", "http://")) and url not in seen:
+                    seen.add(url)
+                    articles.append(article)
+            with ThreadPoolExecutor(PAGE_WORKERS) as pool:
+                pages = list(pool.map(self._page, [article["url"] for article in articles]))
+            for article, html in zip(articles, pages, strict=True):
+                if html is None:
                     continue
-                url = article.get("url")
-                if not isinstance(url, str) or not url.startswith(("https://", "http://")) or url in seen:
-                    continue
-                seen.add(url)
-                try:
-                    page = self.session.get(url, timeout=60)
-                except requests.RequestException:
-                    continue
-                if not 200 <= page.status_code < 300:
-                    continue
-                published = parse_published(article, page.text)
+                published = parse_published(article, html)
                 if published is None or published >= question.forecast_date:
                     continue
-                text = trafilatura.extract(page.text, include_comments=False, include_tables=False)
+                text = trafilatura.extract(html, include_comments=False, include_tables=False)
                 if not text:
                     continue
+                url = article["url"]
                 yield Doc(
                     question_id=question.id,
                     doc_id=hashlib.sha256(f"{question.id}\n{url}".encode()).hexdigest(),

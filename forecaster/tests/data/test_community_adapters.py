@@ -202,3 +202,23 @@ def test_metaculus_closed_unresolved_not_fresh(monkeypatch):
     post["question"]["scheduled_resolve_time"] = "2026-12-17T00:00:00Z"
     monkeypatch.setattr(metaculus, "get_json", lambda url, params=None: {"results": [post], "next": None})
     assert metaculus.fetch_open(date(2026, 12, 17)) == []
+
+
+def test_metaculus_withheld_resolutions_skip_the_source(monkeypatch, caplog):
+    post = copy.deepcopy(load_fixture("metaculus")["post"])
+    post["question"]["resolution"] = None
+    monkeypatch.setattr(metaculus, "get_json", lambda url, params=None: {"results": [post], "next": "more"})
+    assert metaculus.fetch_resolved(date(2025, 6, 1), date(2025, 8, 1)) == []
+    assert "withheld" in caplog.text
+
+
+def test_manifold_volume_floor_skips_detail_requests(monkeypatch):
+    market = copy.deepcopy(load_fixture("manifold")["market"])
+
+    def get_json(url, params=None):
+        if "search-markets" in url:
+            return [market]
+        pytest.fail("Low-volume market fetched detail")
+
+    monkeypatch.setattr(manifold, "get_json", get_json)
+    assert manifold.fetch_resolved(date(2025, 6, 1), date(2025, 8, 1), min_volume=1e12) == []

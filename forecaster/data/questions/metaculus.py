@@ -101,6 +101,11 @@ def _fetch(resolved: bool, since: date | None, until: date) -> list[Question]:
         if signature in pages:
             raise ValueError("Metaculus posts pagination did not advance")
         pages.add(signature)
+        posts = [post for post in page["results"] if isinstance(post.get("question"), dict)]
+        if resolved and offset == 0 and posts and all(post["question"].get("resolution") is None for post in posts):
+            # Anonymous requests get resolved posts with the resolution and forecast history withheld.
+            logger.warning("Skipping Metaculus: resolutions are withheld without an API token")
+            return []
         for post in page["results"]:
             identifier = post.get("id")
             if identifier in seen or not _is_binary(post, resolved):

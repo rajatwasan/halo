@@ -195,10 +195,21 @@ class Auditor:
         self.dropped = 0
         self.examples: list[dict] = []
 
+    def _verdicts(self, question: Question, batch: list[Doc], messages: list[dict]) -> list[dict]:
+        """One verdict per document; a document the model gives no usable verdict for counts as leaking."""
+        try:
+            verdicts = _parse_verdicts(self.client.complete(messages), batch)
+            return [verdicts[doc.doc_id] for doc in batch]
+        except (QueryError, AuditError):
+            if len(batch) == 1:
+                return [{"doc_id": batch[0].doc_id, "reveals_outcome": True, "reason": "no usable audit verdict"}]
+        # A model that miscounts a batch usually answers for one document at a time.
+        return [self._verdicts(question, [doc], _audit_messages(question, [doc]))[0] for doc in batch]
+
     def filter(self, question: Question, docs: list[Doc]) -> list[Doc]:
         """Keep unflagged docs, auditing all held-out docs and a stable 10% of train docs.
 
-        Raise AuditError for oversized documents or invalid verdicts; no batch silently truncates text.
+        Raise AuditError for oversized documents; a document without a usable verdict is dropped.
         """
         if question.split not in {"train", "val", "test", "fresh"}:
             raise AuditError("Unknown question split; specify train, val, test or fresh for the leakage audit.")
@@ -208,13 +219,8 @@ class Auditor:
         flagged = set()
         batches = _audit_batches(question, selected, self.batch_size, self.max_batch_chars)
         for batch, messages in batches:
-            try:
-                verdicts = _parse_verdicts(self.client.complete(messages), batch)
-            except QueryError:
-                raise AuditError("Leakage audit request failed; this batch is not approved.") from None
             self.checked += len(batch)
-            for doc in batch:
-                verdict = verdicts[doc.doc_id]
+            for doc, verdict in zip(batch, self._verdicts(question, batch, messages), strict=True):
                 if verdict["reveals_outcome"]:
                     flagged.add(doc.doc_id)
                     self.dropped += 1

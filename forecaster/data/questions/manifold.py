@@ -1,8 +1,9 @@
 """Public Manifold binary markets and historical bet probabilities."""
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 from forecaster.data.questions.records import build_question, parse_datetime, sample_forecast_date
 from forecaster.data.questions.transport import get_json
@@ -12,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 API = "https://api.manifold.markets/v0"
 PAGE_SIZE = 1000
+DETAIL_WORKERS = 4
 
 
 def _is_binary(market: dict, resolved: bool) -> bool:
@@ -93,8 +95,16 @@ def _question(market: dict, resolved: bool) -> Question | None:
     )
 
 
-def _fetch(resolved: bool, since: date | None, until: date) -> list[Question]:
-    rows = []
+def _question_tolerant(market: dict, resolved: bool) -> Question | None:
+    try:
+        return _question(market, resolved)
+    except (URLError, TimeoutError, ValueError) as error:
+        logger.warning("Dropping Manifold market %s: %s", market.get("id"), type(error).__name__)
+        return None
+
+
+def _fetch(resolved: bool, since: date | None, until: date, min_volume: float) -> list[Question]:
+    candidates = []
     before_time = None
     seen = set()
     while True:
@@ -120,22 +130,24 @@ def _fetch(resolved: bool, since: date | None, until: date) -> list[Question]:
             timestamp = parse_datetime(market.get("resolutionTime") if resolved else market.get("closeTime"))
             if timestamp is None or timestamp.date() > until or (since and timestamp.date() < since):
                 continue
-            question = _question(market, resolved)
-            if question is not None:
-                rows.append(question)
+            if isinstance(market.get("volume"), (int, float)) and market["volume"] >= min_volume:
+                candidates.append(market)
         if len(page) < PAGE_SIZE:
-            return rows
+            break
         next_time = page[-1].get("createdTime")
         if not isinstance(next_time, (int, float)) or (before_time is not None and next_time >= before_time):
             raise ValueError("Manifold search pagination did not advance")
         before_time = next_time
+    with ThreadPoolExecutor(DETAIL_WORKERS) as pool:
+        parsed = pool.map(lambda market: _question_tolerant(market, resolved), candidates)
+        return [question for question in parsed if question is not None]
 
 
-def fetch_resolved(since: date, until: date) -> list[Question]:
+def fetch_resolved(since: date, until: date, min_volume: float = 100) -> list[Question]:
     """Fetch clean YES/NO resolutions in the inclusive UTC date range."""
-    return _fetch(True, since, until)
+    return _fetch(True, since, until, min_volume)
 
 
-def fetch_open(resolving_before: date) -> list[Question]:
+def fetch_open(resolving_before: date, min_volume: float = 100) -> list[Question]:
     """Fetch open binary markets closing by the inclusive UTC date."""
-    return _fetch(False, datetime.now(UTC).date(), resolving_before)
+    return _fetch(False, datetime.now(UTC).date(), resolving_before, min_volume)

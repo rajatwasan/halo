@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 logger = logging.getLogger(__name__)
+ATTEMPTS = 8
 
 
 def get_json(url: str, params: dict | None = None) -> dict | list:
@@ -24,7 +25,7 @@ def get_json(url: str, params: dict | None = None) -> dict | list:
     if cache is not None and cache.exists():
         return json.loads(cache.read_text())
     request = Request(url, headers={"User-Agent": "halo-forecaster-dataset/1.0", "Accept": "application/json"})
-    for attempt in range(4):
+    for attempt in range(ATTEMPTS):
         try:
             with urlopen(request, timeout=30) as response:
                 payload = json.load(response)
@@ -35,21 +36,22 @@ def get_json(url: str, params: dict | None = None) -> dict | list:
                 temporary.replace(cache)
             return payload
         except HTTPError as error:
-            if error.code not in (429, 500, 502, 503, 504) or attempt == 3:
+            if error.code not in (429, 500, 502, 503, 504) or attempt == ATTEMPTS - 1:
                 raise
-            wait = error.headers.get("Retry-After", "")
+            # Kalshi reports its token-bucket refill time here and sends no Retry-After.
+            wait = error.headers.get("Retry-After") or error.headers.get("x-ratelimit-reset") or ""
             try:
                 delay = float(wait)
             except ValueError:
                 try:
                     delay = (parsedate_to_datetime(wait) - datetime.now(UTC)).total_seconds()
                 except (ValueError, TypeError):
-                    delay = 2**attempt
+                    delay = min(2**attempt, 30)
             if delay > 60:
                 raise
             time.sleep(max(0, delay))
-        except URLError:
-            if attempt == 3:
+        except (URLError, TimeoutError, ConnectionError):
+            if attempt == ATTEMPTS - 1:
                 raise
-            time.sleep(2**attempt)
+            time.sleep(min(2**attempt, 30))
     raise RuntimeError("Public JSON request exhausted retries")

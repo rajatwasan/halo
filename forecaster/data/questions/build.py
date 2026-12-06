@@ -23,6 +23,7 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 SPLITS = ("train", "val", "test", "fresh")
+SOURCES = ("polymarket", "kalshi", "metaculus", "manifold")
 CATEGORY_TOKENS = (
     (
         "politics",
@@ -161,8 +162,9 @@ def main(
     min_forecasters: int = 20,
     limits: dict[str, int] | None = None,
     as_of: date | None = None,
+    sources: tuple[str, ...] = SOURCES,
 ) -> None:
-    """Write all four splits plus audit evidence; raise if any source was unavailable."""
+    """Write all four splits plus audit evidence; raise if any requested source was unavailable."""
     if since > until:
         raise ValueError("since must be on or before until")
     as_of = as_of or datetime.now(UTC).date()
@@ -172,10 +174,18 @@ def main(
     source_counts = {}
     for adapter in (polymarket, kalshi, metaculus, manifold):
         name = adapter.__name__.rsplit(".", 1)[-1]
+        if name not in sources:
+            continue
         source_counts[name] = {}
         for mode in ("resolved", "open"):
             try:
-                rows = adapter.fetch_resolved(since, until) if mode == "resolved" else adapter.fetch_open(until)
+                # Metaculus has no traded volume; its forecaster floor applies after the fetch.
+                floor = {} if adapter is metaculus else {"min_volume": min_volume}
+                rows = (
+                    adapter.fetch_resolved(since, until, **floor)
+                    if mode == "resolved"
+                    else adapter.fetch_open(until, **floor)
+                )
                 rows = [q for q in rows if since <= q.resolve_date <= until]
                 fetched.extend(rows)
                 source_counts[name][mode] = len(rows)
@@ -196,6 +206,7 @@ def main(
         "min_volume": min_volume,
         "min_forecasters": min_forecasters,
         "limits": limits,
+        "requested_sources": list(sources),
         "sources": source_counts,
         "failures": failures,
         "fetched": len(fetched),
@@ -238,6 +249,7 @@ def cli() -> None:
     parser.add_argument("--max-train", type=int, default=5000)
     parser.add_argument("--max-val", type=int, default=300)
     parser.add_argument("--max-test", type=int, default=500)
+    parser.add_argument("--sources", nargs="+", choices=SOURCES, default=list(SOURCES))
     args = parser.parse_args()
     if args.cache:
         os.environ["FORECASTER_HTTP_CACHE"] = args.cache
@@ -251,6 +263,7 @@ def cli() -> None:
         min_volume=args.min_volume,
         min_forecasters=args.min_forecasters,
         limits={"train": args.max_train, "val": args.max_val, "test": args.max_test},
+        sources=tuple(args.sources),
     )
 
 

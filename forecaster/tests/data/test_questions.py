@@ -179,10 +179,12 @@ def test_builder_writes_all_splits_and_samples(questions, monkeypatch, tmp_path)
                 )
             )
     for adapter in [build.polymarket, build.kalshi, build.manifold, build.metaculus]:
-        monkeypatch.setattr(adapter, "fetch_resolved", lambda *args: [])
-        monkeypatch.setattr(adapter, "fetch_open", lambda *args: [])
-    monkeypatch.setattr(build.polymarket, "fetch_resolved", lambda *args: [q for q in rows if q.outcome is not None])
-    monkeypatch.setattr(build.polymarket, "fetch_open", lambda *args: [q for q in rows if q.outcome is None])
+        monkeypatch.setattr(adapter, "fetch_resolved", lambda *args, **kwargs: [])
+        monkeypatch.setattr(adapter, "fetch_open", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        build.polymarket, "fetch_resolved", lambda *args, **kwargs: [q for q in rows if q.outcome is not None]
+    )
+    monkeypatch.setattr(build.polymarket, "fetch_open", lambda *args, **kwargs: [q for q in rows if q.outcome is None])
     build.main(str(tmp_path), date(2025, 6, 1), date(2026, 12, 17), as_of=date(2026, 12, 2))
     for split in ["train", "val", "test", "fresh"]:
         written = read_jsonl(tmp_path / f"{split}.jsonl", type(questions[0]))
@@ -196,10 +198,10 @@ def test_builder_writes_all_splits_and_samples(questions, monkeypatch, tmp_path)
 
 def test_builder_records_source_failure_and_does_not_upload(monkeypatch, tmp_path):
     for adapter in [build.polymarket, build.kalshi, build.manifold, build.metaculus]:
-        monkeypatch.setattr(adapter, "fetch_resolved", lambda *args: [])
-        monkeypatch.setattr(adapter, "fetch_open", lambda *args: [])
+        monkeypatch.setattr(adapter, "fetch_resolved", lambda *args, **kwargs: [])
+        monkeypatch.setattr(adapter, "fetch_open", lambda *args, **kwargs: [])
 
-    def unavailable(*args):
+    def unavailable(*args, **kwargs):
         raise OSError("unavailable")
 
     monkeypatch.setattr(build.kalshi, "fetch_resolved", unavailable)
@@ -224,9 +226,9 @@ def test_builder_honors_explicit_as_of(questions, monkeypatch, tmp_path):
         for category in ["politics", "economy", "science", "sports"]
     ]
     for adapter in [build.polymarket, build.kalshi, build.manifold, build.metaculus]:
-        monkeypatch.setattr(adapter, "fetch_resolved", lambda *args: [])
-        monkeypatch.setattr(adapter, "fetch_open", lambda *args: [])
-    monkeypatch.setattr(build.polymarket, "fetch_resolved", lambda *args: rows)
+        monkeypatch.setattr(adapter, "fetch_resolved", lambda *args, **kwargs: [])
+        monkeypatch.setattr(adapter, "fetch_open", lambda *args, **kwargs: [])
+    monkeypatch.setattr(build.polymarket, "fetch_resolved", lambda *args, **kwargs: rows)
     build.main(str(tmp_path), date(2025, 6, 1), date(2026, 12, 17), as_of=date(2026, 1, 1))
     assert json.loads((tmp_path / "report.json").read_text())["retained"] == 0
 
@@ -270,3 +272,22 @@ def test_private_push_uploads_only_named_artifacts(monkeypatch, tmp_path):
 )
 def test_category_taxonomy_prevents_subcategory_cap_evasion(category, expected):
     assert build.normalize_category(category) == expected
+
+
+def test_builder_fetches_only_requested_sources_with_the_volume_floor(monkeypatch, tmp_path):
+    floors = []
+
+    def record(*args, min_volume):
+        floors.append(min_volume)
+        return []
+
+    for adapter in [build.kalshi, build.manifold, build.metaculus]:
+        monkeypatch.setattr(adapter, "fetch_resolved", lambda *args, **kwargs: pytest.fail("Unrequested source"))
+        monkeypatch.setattr(adapter, "fetch_open", lambda *args, **kwargs: pytest.fail("Unrequested source"))
+    monkeypatch.setattr(build.polymarket, "fetch_resolved", record)
+    monkeypatch.setattr(build.polymarket, "fetch_open", record)
+    build.main(str(tmp_path), date(2025, 6, 1), date(2026, 12, 17), min_volume=5000, sources=("polymarket",))
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert floors == [5000, 5000]
+    assert report["requested_sources"] == ["polymarket"]
+    assert report["sources"] == {"polymarket": {"resolved": 0, "open": 0}}

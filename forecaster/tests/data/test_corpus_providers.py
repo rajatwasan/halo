@@ -236,3 +236,16 @@ def test_firecrawl_search_failure_still_stops(question):
     session.post.side_effect = [refused(500)]
     with pytest.raises(RuntimeError, match="HTTP 500"):
         list(FirecrawlProvider("test-key", session=session).fetch(question, ["one"]))
+
+
+def test_gdelt_waits_out_a_rate_limit_then_reads_the_listing(question, monkeypatch):
+    refused = Mock(status_code=429)
+    listing = Mock(status_code=200)
+    listing.json.return_value = {"articles": []}
+    session = Mock()
+    session.get.side_effect = [refused, listing]
+    sleeps = []
+    monkeypatch.setattr("forecaster.data.corpus.gdelt.time.sleep", sleeps.append)
+    assert list(GdeltProvider(session=session).fetch(question, ["Fed rates"])) == []
+    assert session.get.call_count == 2
+    assert sleeps[1] > 5

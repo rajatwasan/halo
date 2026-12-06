@@ -1,8 +1,9 @@
 """Kalshi public settled markets and historical YES-price candlesticks."""
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 
 from forecaster.data.questions.records import build_question, parse_datetime, sample_forecast_date
@@ -12,25 +13,38 @@ from forecaster.schema import Question
 logger = logging.getLogger(__name__)
 
 API_URL = "https://api.elections.kalshi.com/trade-api/v2"
+PAGE_SIZE = 200
+HISTORY_WINDOW = timedelta(days=30)
+HISTORY_WORKERS = 4
 
 
 def _settled_at(market: dict):
     return market.get("settlement_ts") or market.get("settlement_time") or market.get("settled_time")
 
 
-def _event(market: dict) -> dict:
-    if not market.get("event_ticker"):
-        return {}
+def _archive_cutoff() -> datetime:
+    """Markets settled before this instant serve candlesticks only from the historical endpoint."""
+    payload = get_json(f"{API_URL}/historical/cutoff")
+    cutoff = parse_datetime(payload.get("market_settled_ts")) if isinstance(payload, dict) else None
+    if cutoff is None:
+        raise ValueError("Kalshi historical cutoff response has no market_settled_ts")
+    return cutoff
+
+
+def _candle_probability(candle: dict, archived: bool) -> float | None:
+    """Read the YES close; a day without trades carries the previous price or the quote midpoint."""
+    price = candle.get("price") if isinstance(candle.get("price"), dict) else {}
     try:
-        payload = get_json(f"{API_URL}/events/{quote(market['event_ticker'], safe='')}")
-    except HTTPError as error:
-        if error.code != 404:
-            raise
-        logger.info("Kalshi event metadata unavailable (HTTP 404)")
-        return {}
-    if not isinstance(payload, dict) or not isinstance(payload.get("event"), dict):
-        raise ValueError("Kalshi event response has no event object")
-    return payload["event"]
+        if price.get("close_dollars") is not None:
+            return float(price["close_dollars"])
+        if price.get("close") is not None:
+            return float(price["close"]) / (1 if archived else 100)
+        if price.get("previous_dollars") is not None:
+            return float(price["previous_dollars"])
+        bid, ask = candle.get("yes_bid") or {}, candle.get("yes_ask") or {}
+        return (float(bid["close_dollars"]) + float(ask["close_dollars"])) / 2
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _history(market: dict, opened: datetime, forecast: date, archived: bool) -> list[tuple[datetime, float]]:
@@ -46,7 +60,7 @@ def _history(market: dict, opened: datetime, forecast: date, archived: bool) -> 
         payload = get_json(
             url,
             {
-                "start_ts": int(opened.timestamp()),
+                "start_ts": max(int(opened.timestamp()), cutoff - int(HISTORY_WINDOW.total_seconds())),
                 "end_ts": cutoff - 1,
                 "period_interval": 1440,
             },
@@ -60,24 +74,18 @@ def _history(market: dict, opened: datetime, forecast: date, archived: bool) -> 
         raise ValueError("Kalshi candlesticks response has no candlesticks list")
     points = []
     for candle in payload["candlesticks"]:
-        if not isinstance(candle, dict) or not isinstance(candle.get("price"), dict):
+        if not isinstance(candle, dict):
             continue
         timestamp = parse_datetime(candle.get("end_period_ts"))
-        price = candle["price"]
-        try:
-            probability = (
-                float(price["close_dollars"])
-                if price.get("close_dollars") is not None
-                else (float(price["close"]) / (1 if archived else 100))
-            )
-        except (KeyError, TypeError, ValueError):
-            continue
-        if timestamp is not None:
+        probability = _candle_probability(candle, archived)
+        if timestamp is not None and probability is not None:
             points.append((timestamp, probability))
     return points
 
 
-def parse_market(market: dict, *, fresh: bool = False, archived: bool = False) -> Question | None:
+def parse_market(
+    market: dict, *, fresh: bool = False, archived: bool = False, event: dict | None = None
+) -> Question | None:
     """Return a binary market with a real settlement date and historical price, or None."""
     if market.get("market_type") != "binary" or market.get("is_provisional") is True:
         return None
@@ -104,7 +112,9 @@ def parse_market(market: dict, *, fresh: bool = False, archived: bool = False) -
         forecast = sample_forecast_date(opened.date(), closed.date(), f"kalshi:{market_id}")
     except ValueError:
         return None
-    event = _event(market) if not market.get("category") or not market.get("title") else {}
+    event = event or {}
+    # An early settlement ends the forecast window before the scheduled close.
+    closed = min(closed, resolved)
     title = market.get("title") or event.get("title", "")
     yes_title = market.get("yes_sub_title", "")
     if yes_title and yes_title.lower() not in title.lower() and yes_title.lower() not in {"yes", "no"}:
@@ -125,49 +135,69 @@ def parse_market(market: dict, *, fresh: bool = False, archived: bool = False) -
     )
 
 
-def _fetch(*, fresh: bool, since: date | None, until: date, archived: bool = False) -> list[Question]:
-    questions = []
+def _parse_tolerant(market: dict, event: dict, fresh: bool, archive_cutoff: datetime) -> Question | None:
+    settled = parse_datetime(_settled_at(market))
+    archived = not fresh and settled is not None and settled < archive_cutoff
+    try:
+        question = parse_market(market, fresh=fresh, archived=archived, event=event)
+        if question is None and not fresh:
+            # Near the cutoff either endpoint may hold the candlesticks.
+            question = parse_market(market, fresh=fresh, archived=not archived, event=event)
+        return question
+    except (URLError, TimeoutError, ValueError) as error:
+        logger.warning("Dropping Kalshi market %s: %s", market.get("ticker"), type(error).__name__)
+        return None
+
+
+def _fetch(*, fresh: bool, since: date | None, until: date, min_volume: float) -> list[Question]:
+    candidates = []
     cursor = ""
     seen_cursors = set()
     while True:
-        params = {"limit": 1000, "mve_filter": "exclude"}
-        if not archived:
-            params["status"] = "open" if fresh else "settled"
-            if not fresh:
-                params["min_settled_ts"] = int(datetime.combine(since, time.min, UTC).timestamp()) - 1
-                params["max_settled_ts"] = int(datetime.combine(until + timedelta(days=1), time.min, UTC).timestamp())
+        params = {"limit": PAGE_SIZE, "status": "open" if fresh else "settled", "with_nested_markets": "true"}
+        if since is not None:
+            params["min_close_ts"] = int(datetime.combine(since, time.min, UTC).timestamp())
         if cursor:
             params["cursor"] = cursor
-        payload = get_json(f"{API_URL}/{'historical/' if archived else ''}markets", params)
-        if not isinstance(payload, dict) or not isinstance(payload.get("markets"), list):
-            raise ValueError("Kalshi markets response has no markets list")
-        for market in payload["markets"]:
-            if not isinstance(market, dict):
+        payload = get_json(f"{API_URL}/events", params)
+        if not isinstance(payload, dict) or not isinstance(payload.get("events"), list):
+            raise ValueError("Kalshi events response has no events list")
+        for event in payload["events"]:
+            if not isinstance(event, dict):
                 continue
-            resolved = parse_datetime(
-                (market.get("expected_expiration_time") or market.get("close_time")) if fresh else _settled_at(market)
-            )
-            if resolved is None or resolved.date() > until or (since is not None and resolved.date() < since):
-                continue
-            question = parse_market(market, fresh=fresh, archived=archived)
-            if question is not None:
-                questions.append(question)
+            for market in event.get("markets") or []:
+                if not isinstance(market, dict):
+                    continue
+                resolved = parse_datetime(
+                    (market.get("expected_expiration_time") or market.get("close_time"))
+                    if fresh
+                    else _settled_at(market)
+                )
+                if resolved is None or resolved.date() > until or (since is not None and resolved.date() < since):
+                    continue
+                try:
+                    volume = float(market.get("volume_fp") or market.get("volume") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if volume >= min_volume:
+                    candidates.append((market, event))
         cursor = payload.get("cursor", "")
         if not cursor:
             break
         if cursor in seen_cursors:
             raise ValueError("Kalshi pagination repeated a cursor")
         seen_cursors.add(cursor)
-    return questions
+    archive_cutoff = _archive_cutoff()
+    with ThreadPoolExecutor(HISTORY_WORKERS) as pool:
+        parsed = pool.map(lambda pair: _parse_tolerant(pair[0], pair[1], fresh, archive_cutoff), candidates)
+        return [question for question in parsed if question is not None]
 
 
-def fetch_resolved(since: date, until: date) -> list[Question]:
+def fetch_resolved(since: date, until: date, min_volume: float = 100) -> list[Question]:
     """Fetch clean binary settlements in the inclusive UTC date range."""
-    live = _fetch(fresh=False, since=since, until=until)
-    archived = _fetch(fresh=False, since=since, until=until, archived=True)
-    return list({question.id: question for question in [*archived, *live]}.values())
+    return _fetch(fresh=False, since=since, until=until, min_volume=min_volume)
 
 
-def fetch_open(resolving_before: date) -> list[Question]:
+def fetch_open(resolving_before: date, min_volume: float = 100) -> list[Question]:
     """Fetch open binary markets scheduled to close on or before the bound."""
-    return _fetch(fresh=True, since=None, until=resolving_before)
+    return _fetch(fresh=True, since=None, until=resolving_before, min_volume=min_volume)

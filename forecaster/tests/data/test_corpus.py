@@ -190,3 +190,44 @@ def test_full_pipeline_with_mocked_http(monkeypatch, tmp_path, questions):
     assert stats["empty_corpus_pct"] == 0
     assert stats["n_completed"] == 1
     assert stats["status"] == "complete"
+
+
+def _audit_failing_for(question_id):
+    def audit(question, docs):
+        if question.id == question_id:
+            raise RuntimeError("audit down")
+        return docs
+
+    return audit
+
+
+def test_failed_question_is_skipped_within_the_error_allowance(pipeline):
+    question, source, output, provider, auditor = pipeline
+    write_jsonl(source, [question, replace(question, id="other")])
+    provider.fetch.side_effect = lambda q, queries, max_docs: iter([article(q)])
+    auditor.filter.side_effect = _audit_failing_for(question.id)
+    build.main(str(source), str(output), "firecrawl", max_errors=1)
+    assert [doc.question_id for doc in read_jsonl(output, Doc)] == ["other"]
+    stats = json.loads(output.with_suffix(".stats.json").read_text())
+    assert stats["completed_ids"] == ["other"]
+    assert stats["errors"] == [{"question_id": question.id, "error_type": "RuntimeError"}]
+
+
+def test_resume_keeps_finished_questions_and_retries_the_rest(pipeline):
+    question, source, output, provider, auditor = pipeline
+    write_jsonl(source, [question, replace(question, id="other")])
+    provider.fetch.side_effect = lambda q, queries, max_docs: iter([article(q)])
+    auditor.filter.side_effect = _audit_failing_for("other")
+    build.main(str(source), str(output), "firecrawl", max_errors=1)
+    auditor.filter.side_effect = lambda q, docs: docs
+    provider.fetch.reset_mock()
+    build.main(str(source), str(output), "firecrawl", resume=True)
+    assert [call.args[0].id for call in provider.fetch.call_args_list] == ["other"]
+    assert sorted(doc.question_id for doc in read_jsonl(output, Doc)) == sorted([question.id, "other"])
+
+
+def test_long_document_is_capped_before_the_audit(pipeline):
+    question, source, output, provider, auditor = pipeline
+    provider.fetch.return_value = iter([replace(article(question), text="x" * (build.MAX_DOC_CHARS + 5))])
+    build.main(str(source), str(output), "firecrawl")
+    assert len(auditor.filter.call_args.args[1][0].text) == build.MAX_DOC_CHARS

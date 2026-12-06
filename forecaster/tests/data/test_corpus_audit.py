@@ -69,15 +69,15 @@ def test_audit_drops_outcome_mentions(question):
 def test_audit_malformed_or_missing_verdict_fails_closed(question, response):
     client = Mock()
     client.complete.return_value = response
-    with pytest.raises(AuditError):
-        Auditor(client).filter(question, [doc()])
+    auditor = Auditor(client)
+    assert auditor.filter(question, [doc()]) == []
+    assert auditor.dropped == 1
 
 
 def test_audit_duplicate_verdict_fails_closed(question):
     client = Mock()
     client.complete.return_value = verdicts(("safe", False, "safe"), ("safe", True, "unsafe"))
-    with pytest.raises(AuditError):
-        Auditor(client).filter(question, [doc()])
+    assert Auditor(client).filter(question, [doc()]) == []
 
 
 def test_audit_prompt_has_full_text_but_no_market_or_outcome(question):
@@ -202,8 +202,19 @@ def test_audit_accepts_a_fenced_json_reply(question, fence):
 def test_audit_still_rejects_prose_around_json(question):
     client = Mock()
     client.complete.return_value = "Here you go:\n" + verdicts(("safe", False, "pre-cutoff polling"))
-    with pytest.raises(AuditError):
-        Auditor(client).filter(question, [doc()])
+    assert Auditor(client).filter(question, [doc()]) == []
+
+
+def test_audit_miscounted_batch_is_retried_one_document_at_a_time(question):
+    client = Mock()
+    client.complete.side_effect = [
+        verdicts(("safe", False, "pre-cutoff polling")),
+        verdicts(("safe", False, "pre-cutoff polling")),
+        verdicts(("leak", True, "reports the result")),
+    ]
+    kept = Auditor(client).filter(question, [doc(), doc("leak", "Candidate won the election.")])
+    assert [item.doc_id for item in kept] == ["safe"]
+    assert client.complete.call_count == 3
 
 
 def test_generate_queries_accepts_a_fenced_json_reply(question):
