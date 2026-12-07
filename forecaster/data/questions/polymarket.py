@@ -108,7 +108,7 @@ def parse_market(market: dict, *, fresh: bool = False) -> Question | None:
     if not market_id or opened is None or closed is None or resolved is None or len(tokens) != 2:
         return None
     # A market that resolves before its scheduled end stops being a forecast at resolution.
-    closed = min(closed, resolved)
+    scheduled, closed = closed, min(closed, resolved)
     try:
         forecast = sample_forecast_date(opened.date(), closed.date(), f"polymarket:{market_id}")
     except ValueError:
@@ -127,6 +127,7 @@ def parse_market(market: dict, *, fresh: bool = False) -> Question | None:
         volume=market.get("volumeNum", market.get("volume")),
         category=_category(market),
         url=f"https://polymarket.com/event/{market.get('slug', market_id)}",
+        scheduled=scheduled,
     )
 
 

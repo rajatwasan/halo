@@ -206,6 +206,7 @@ def test_polymarket_early_resolution_ends_the_forecast_window(monkeypatch):
     question = polymarket.parse_market(market)
     assert question.close_date == question.resolve_date == date(2026, 6, 2)
     assert question.forecast_date < question.resolve_date
+    assert question.scheduled_close_date == date(2026, 12, 31)
 
 
 def test_polymarket_history_window_fits_the_clob_limit(monkeypatch):

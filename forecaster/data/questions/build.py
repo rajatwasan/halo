@@ -66,6 +66,16 @@ def split_for_date(resolved: date) -> str | None:
     return None
 
 
+def resolves_past_horizon(q: Question, horizon: date | None) -> bool:
+    """Whether ``q`` resolved early from a schedule that ends after ``horizon``."""
+    return (
+        horizon is not None
+        and q.outcome is not None
+        and q.scheduled_close_date is not None
+        and q.scheduled_close_date > horizon
+    )
+
+
 def cap_categories(questions: list[Question], limit: int | None = None, seed: int = 1234) -> list[Question]:
     """Keep the largest feasible subset with every category at most one quarter."""
     buckets = defaultdict(list)
@@ -100,14 +110,22 @@ def prepare_questions(
     category_cap: bool = True,
     limits: dict[str, int] | None = None,
     as_of: date | None = None,
+    horizon: date | None = None,
 ) -> list[Question]:
-    """Filter prices/activity, keep one event representative, then cap each split."""
+    """Filter prices/activity, keep one event representative, then cap each split.
+
+    ``horizon`` is the last resolution day the fetch could see. A resolved market scheduled to end after it is
+    dropped: it is known only because it resolved early (mostly YES), while its peers that will run to their
+    scheduled end (mostly NO) are still open and missing.
+    """
     as_of = as_of or datetime.now(UTC).date()
     eligible = []
     for q in questions:
         split = split_for_date(q.resolve_date)
         threshold = min_forecasters if q.source == "metaculus" else min_volume
         if q.forecast_date > as_of or split is None or (split == "fresh") != (q.outcome is None):
+            continue
+        if resolves_past_horizon(q, horizon):
             continue
         if q.outcome not in (None, 0, 1) or not q.open_date < q.forecast_date < q.close_date <= q.resolve_date:
             continue
@@ -195,7 +213,7 @@ def main(
                 failures.append(failure)
                 logger.error("Source unavailable: %s %s (%s)", name, mode, type(error).__name__)
     questions = prepare_questions(
-        fetched, min_volume=min_volume, min_forecasters=min_forecasters, limits=limits, as_of=as_of
+        fetched, min_volume=min_volume, min_forecasters=min_forecasters, limits=limits, as_of=as_of, horizon=until
     )
     report = {
         "since": since.isoformat(),
@@ -210,6 +228,7 @@ def main(
         "sources": source_counts,
         "failures": failures,
         "fetched": len(fetched),
+        "dropped_past_horizon": sum(resolves_past_horizon(q, until) for q in fetched),
         "retained": len(questions),
         "splits": {},
         "samples": {},

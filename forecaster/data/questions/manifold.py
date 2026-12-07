@@ -58,7 +58,7 @@ def _question(market: dict, resolved: bool) -> Question | None:
     resolution = parse_datetime(market.get("resolutionTime")) if resolved else closed
     if opened is None or closed is None or resolution is None:
         return None
-    closed = min(closed, resolution)
+    scheduled, closed = closed, min(closed, resolution)
     if not resolved and not opened <= datetime.now(UTC) < closed:
         return None
     try:
@@ -92,6 +92,7 @@ def _question(market: dict, resolved: bool) -> Question | None:
         category=groups[0] if groups else "other",
         url=detail.get("url", ""),
         play_money=True,
+        scheduled=scheduled,
     )
 
 

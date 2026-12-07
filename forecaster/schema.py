@@ -28,6 +28,8 @@ class Question:
     split: str
     play_money: bool
     url: str
+    # The platform's planned end; ``close_date`` is earlier when the market resolved early.
+    scheduled_close_date: date | None = None
 
 
 @dataclass(frozen=True)

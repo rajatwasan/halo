@@ -73,6 +73,7 @@ def _question(post: dict, resolved: bool) -> Question | None:
         volume=post.get("nr_forecasters", question.get("nr_forecasters")),
         category=category,
         url=f"https://www.metaculus.com/questions/{post['id']}/",
+        scheduled=closed,
     )
 
 

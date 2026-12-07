@@ -11,6 +11,7 @@ from forecaster.data.questions import build
 from forecaster.data.questions.build import cap_categories, prepare_questions, split_for_date
 from forecaster.data.questions.dedupe import assign_groups
 from forecaster.data.questions.records import build_question, parse_datetime, probability_before, sample_forecast_date
+from forecaster.data.questions.reschedule import reschedule
 from forecaster.schema import read_jsonl
 
 
@@ -291,3 +292,77 @@ def test_builder_fetches_only_requested_sources_with_the_volume_floor(monkeypatc
     assert floors == [5000, 5000]
     assert report["requested_sources"] == ["polymarket"]
     assert report["sources"] == {"polymarket": {"resolved": 0, "open": 0}}
+
+
+def _early(q, scheduled, outcome=1):
+    return replace(
+        q,
+        open_date=date(2026, 6, 1),
+        forecast_date=date(2026, 8, 1),
+        close_date=date(2026, 10, 15),
+        resolve_date=date(2026, 10, 15),
+        outcome=outcome,
+        scheduled_close_date=scheduled,
+    )
+
+
+def test_build_question_records_the_scheduled_close():
+    fields = {
+        "source": "x",
+        "market_id": "1",
+        "title": "Question?",
+        "criteria": "",
+        "opened": "2026-01-01",
+        "closed": "2026-03-01",
+        "resolved": "2026-03-01",
+        "outcome": 1,
+        "history": [(datetime(2026, 1, 2, tzinfo=UTC), 0.4)],
+        "volume": 100,
+        "category": "science",
+        "url": "https://example.com",
+    }
+    early = build_question(**fields, scheduled="2026-12-31")
+    assert (early.close_date, early.scheduled_close_date) == (date(2026, 3, 1), date(2026, 12, 31))
+    assert build_question(**fields).scheduled_close_date == date(2026, 3, 1)
+    # A schedule before the close is not a schedule: the close stands.
+    assert build_question(**fields, scheduled="2026-02-01").scheduled_close_date == date(2026, 3, 1)
+
+
+def test_early_resolution_scheduled_past_the_horizon_is_dropped(questions):
+    horizon = date(2026, 12, 1)
+    inside, outside = _early(questions[0], date(2026, 11, 30)), _early(questions[0], date(2027, 3, 31))
+    unknown = _early(questions[0], None)
+    kept = prepare_questions(
+        [
+            replace(inside, id="x:in", title="Will the bridge reopen?"),
+            replace(outside, id="x:out", title="Will the comet be visible?"),
+            replace(unknown, id="x:unknown", title="Will the museum expand?"),
+        ],
+        min_volume=0,
+        category_cap=False,
+        as_of=date(2026, 12, 2),
+        horizon=horizon,
+    )
+    assert {q.id for q in kept} == {"x:in", "x:unknown"}
+    # Without a horizon nothing is dropped, and an open market is never judged against one.
+    assert len(prepare_questions([outside], min_volume=0, category_cap=False, as_of=date(2026, 12, 2))) == 1
+    assert not build.resolves_past_horizon(replace(outside, outcome=None), horizon)
+
+
+def test_reschedule_fills_schedules_and_drops_past_the_horizon(questions):
+    base = replace(_early(questions[0], None), source="polymarket")
+    rows = [replace(base, id=f"polymarket:{n}") for n in ("early-in", "early-out", "on-time", "missing")]
+    ends = {
+        "polymarket:early-in": date(2026, 11, 30),
+        "polymarket:early-out": date(2027, 3, 31),
+        "polymarket:on-time": date(2026, 10, 14),  # the stored close wins over an earlier schedule
+        "polymarket:missing": None,
+    }
+    kept, counts = reschedule(rows, date(2026, 12, 1), fetch_end=lambda q: ends[q.id])
+    assert {q.id: q.scheduled_close_date for q in kept} == {
+        "polymarket:early-in": date(2026, 11, 30),
+        "polymarket:on-time": date(2026, 10, 15),
+        "polymarket:missing": None,
+    }
+    assert counts == {"n": 4, "unscheduled": 1, "early": 2, "dropped_past_horizon": 1, "kept": 3}
+    assert all(q.forecast_date == base.forecast_date for q in kept)

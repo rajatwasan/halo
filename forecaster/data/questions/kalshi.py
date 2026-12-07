@@ -114,7 +114,7 @@ def parse_market(
         return None
     event = event or {}
     # An early settlement ends the forecast window before the scheduled close.
-    closed = min(closed, resolved)
+    scheduled, closed = closed, min(closed, resolved)
     title = market.get("title") or event.get("title", "")
     yes_title = market.get("yes_sub_title", "")
     if yes_title and yes_title.lower() not in title.lower() and yes_title.lower() not in {"yes", "no"}:
@@ -132,6 +132,7 @@ def parse_market(
         volume=market.get("volume_fp", market.get("volume")),
         category=market.get("category") or event.get("category", "unknown"),
         url=f"https://kalshi.com/markets/{market_id.lower()}",
+        scheduled=scheduled,
     )
 
 

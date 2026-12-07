@@ -64,10 +64,15 @@ TOOLS = [
 
 
 def render_question(q: Question) -> str:
-    """The user turn for ``q``: never the outcome or the market price."""
+    """The user turn for ``q``: never the outcome or the market price.
+
+    The closing day shown is the scheduled one: the day an early resolution closed the market would give away
+    when the event happened.
+    """
+    closes = q.scheduled_close_date or q.close_date
     return (
         f"Today's date: {q.forecast_date.isoformat()}\n\n"
         f"Question: {q.title}\n\n"
         f"Resolution criteria: {q.criteria}\n\n"
-        f"The question closes on {q.close_date.isoformat()}."
+        f"The question closes on {closes.isoformat()}."
     )

@@ -73,8 +73,12 @@ def build_question(
     url,
     play_money=False,
     seed=1234,
+    scheduled=None,
 ) -> Question | None:
-    """Normalize a market; missing dates, historical prices and ambiguous outcomes are dropped."""
+    """Normalize a market; missing dates, historical prices and ambiguous outcomes are dropped.
+
+    ``scheduled`` is the planned end when ``closed`` was cut short by an early resolution.
+    """
     timestamps = [parse_datetime(v) for v in (opened, closed, resolved)]
     if (
         any(v is None for v in timestamps)
@@ -98,6 +102,7 @@ def build_question(
         amount = float(volume) if volume is not None else None
     except (TypeError, ValueError):
         amount = None
+    planned = parse_datetime(scheduled)
     return Question(
         id=identifier,
         source=source,
@@ -115,4 +120,5 @@ def build_question(
         split="",
         play_money=play_money,
         url=str(url),
+        scheduled_close_date=max(planned, close).date() if planned is not None else close.date(),
     )
