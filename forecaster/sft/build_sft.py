@@ -14,7 +14,7 @@ from pathlib import Path
 
 from huggingface_hub import HfApi
 
-from forecaster.agent.prompt import TOOLS
+from forecaster.agent.prompt import FINAL_TURN_PROMPT, TOOLS, render_question
 from forecaster.agent.tools import NO_RESULTS
 from forecaster.schema import Question, Trajectory, read_jsonl, write_jsonl
 
@@ -163,10 +163,18 @@ def _sft_message(message: dict, last: bool) -> dict:
     return out
 
 
-def export_rows(trajs: list[Trajectory]) -> list[dict]:
+def export_rows(
+    trajs: list[Trajectory], *, final_prompt: bool = False, questions: dict[str, Question] | None = None
+) -> list[dict]:
     """One SFT row per trajectory: ``messages`` in the OpenAI shape with each call's arguments as JSON text (Halo
     parses them per template), ``tools`` as JSON text, plus ``question_id``. Raises on a trajectory that did not
-    finish with a parsed answer."""
+    finish with a parsed answer.
+
+    ``final_prompt`` keeps the final-turn nudge the teacher loop sent. The RL environment never sends it, so a
+    student headed for RL trains without it (the default); a student served only through the eval loop needs it.
+    ``questions`` re-renders each row's question turn, so rows follow the current question files, not the prompt
+    the teacher saw.
+    """
     tools_json = json.dumps(TOOLS)
     rows = []
     for t in trajs:
@@ -175,9 +183,14 @@ def export_rows(trajs: list[Trajectory]) -> list[dict]:
                 f"Trajectory {t.question_id} seed {t.seed} finished '{t.finish}'; only answered episodes are "
                 f"exported (filter them with select)."
             )
-        # The final-turn nudge stays in the row: the eval and RL loops send it, and a student trained without it
-        # answered that turn with nothing (66 of 180 test episodes).
-        messages = [_sft_message(m, i == len(t.messages) - 1) for i, m in enumerate(t.messages)]
+        kept = [
+            m for m in t.messages if final_prompt or not (m["role"] == "user" and m["content"] == FINAL_TURN_PROMPT)
+        ]
+        if questions is not None:
+            if kept[1]["role"] != "user":
+                raise ValueError(f"Trajectory {t.question_id} seed {t.seed} has no question turn to re-render.")
+            kept[1] = {**kept[1], "content": render_question(questions[t.question_id])}
+        messages = [_sft_message(m, i == len(kept) - 1) for i, m in enumerate(kept)]
         rows.append({"question_id": t.question_id, "messages": messages, "tools": tools_json})
     return rows
 
@@ -193,6 +206,7 @@ def main(
     max_calls_per_turn: int | None = 2,
     recall_outcome_margin: float = RECALL_OUTCOME_MARGIN,
     recall_market_gap: float = RECALL_MARKET_GAP,
+    final_prompt: bool = False,
 ) -> dict:
     """Build the SFT dataset under ``out`` and return its stats. Raises on a trajectory whose question is not in
     the train split: anything else in SFT is a leak into val, test or fresh."""
@@ -226,7 +240,7 @@ def main(
             f"episode passed the filters, or only one outcome did, which the YES/NO balance cuts to nothing. Raise "
             f"--max-brier or roll out more questions."
         )
-    rows = export_rows(kept)
+    rows = export_rows(kept, final_prompt=final_prompt, questions=qs)
     with open(out_dir / "sft.jsonl", "w", encoding="utf-8") as f:
         f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
     write_jsonl(out_dir / "selected_trajectories.jsonl", kept)
@@ -247,6 +261,7 @@ def main(
         "max_brier": max_brier,
         "per_question": per_question,
         "max_calls_per_turn": max_calls_per_turn,
+        "final_prompt": final_prompt,
     }
     (out_dir / "stats.json").write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
     return stats
@@ -289,6 +304,11 @@ def cli(argv: list[str] | None = None) -> dict:
     parser.add_argument("--max-calls-per-turn", type=int, default=2, help="The RL env's max_tool_calls_per_turn.")
     parser.add_argument("--recall-outcome-margin", type=float, default=RECALL_OUTCOME_MARGIN)
     parser.add_argument("--recall-market-gap", type=float, default=RECALL_MARKET_GAP)
+    parser.add_argument(
+        "--final-prompt",
+        action="store_true",
+        help="Keep the final-turn nudge in the rows (for a student served only through the eval loop, not RL).",
+    )
     parser.add_argument("--push", action="store_true", help="Upload to the private $HF_USER/" + HUB_DATASET)
     parser.add_argument("--teacher", default=os.environ.get("TEACHER_MODEL"), help="Named in the dataset card.")
     args = vars(parser.parse_args(argv))

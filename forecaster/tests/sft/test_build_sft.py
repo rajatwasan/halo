@@ -209,14 +209,14 @@ def _render(row: dict) -> str:
 
 def test_export_matches_halo_sft_schema(questions, tmp_path):
     q = next(q for q in questions if q.id == "pm-001")
-    rows = export_rows([_episode(q)])
+    rows = export_rows([_episode(q)], final_prompt=True)
     (row,) = rows
 
     # The columns the SFT config names: conversation_field messages, tools_field tools (JSON text, one Arrow type).
     assert json.loads(row["tools"]) == TOOLS
     assert row["question_id"] == "pm-001"
     roles = [m["role"] for m in row["messages"]]
-    # The final-turn nudge stays: the eval and RL loops send it, so the student must have seen it.
+    # With final_prompt the nudge stays, for a student served only through the eval loop.
     assert roles == ["system", "user", "assistant", "tool", "assistant", "tool", "user", "assistant"]
     assert row["messages"][6]["content"] == FINAL_TURN_PROMPT
     # The template writes a call turn's text after its tool replies, so it is not trained there.
@@ -386,3 +386,29 @@ def test_push_uploads_privately_with_a_card(tmp_path, monkeypatch):
     monkeypatch.delenv("HF_USER")
     with pytest.raises(RuntimeError, match="HF_USER"):
         build_sft.push_private(tmp_path, teacher="nebius/teacher")
+
+
+def test_export_drops_the_final_prompt_by_default_as_the_rl_environment_never_sends_it(questions):
+    q = next(q for q in questions if q.id == "pm-001")
+    (row,) = export_rows([_episode(q)])
+    assert [m["role"] for m in row["messages"]] == [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+        "assistant",
+    ]
+    assert all(m["content"] != FINAL_TURN_PROMPT for m in row["messages"])
+    assert "<probability>" in row["messages"][-1]["content"]
+
+
+def test_export_re_renders_the_question_turn_from_the_current_question(questions):
+    q = next(q for q in questions if q.id == "pm-001")
+    episode = _episode(q)
+    episode.messages[1] = {"role": "user", "content": "The prompt the teacher saw, with a stale close date."}
+    (row,) = export_rows([episode], questions={q.id: q})
+    assert row["messages"][1] == {"role": "user", "content": render_question(q)}
+    (untouched,) = export_rows([episode])
+    assert untouched["messages"][1]["content"].startswith("The prompt the teacher saw")
