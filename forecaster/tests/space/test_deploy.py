@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from huggingface_hub import SpaceInfo
 
-from forecaster.space.deploy import deploy_space, stage_bundle
+from forecaster.space.deploy import APP_DIR, deploy_space, stage_bundle
 
 
 def test_staged_bundle_contains_only_the_space_and_shared_contract(tmp_path):
@@ -23,6 +23,8 @@ def test_staged_bundle_contains_only_the_space_and_shared_contract(tmp_path):
     assert not any(name.startswith(("halo/", ".git/", "forecaster/tests/")) or name.endswith(".pyc") for name in files)
     assert not any("TOKEN" in name or name.endswith(".env") for name in files)
     assert all(p.stat().st_size < 10_000_000 for p in bundle.rglob("*") if p.is_file())
+    exported = {p.relative_to(APP_DIR).as_posix() for p in (APP_DIR / "results").rglob("*.json*")}
+    assert exported and exported <= files
     with pytest.raises(FileExistsError):
         stage_bundle(bundle)
 
@@ -102,9 +104,11 @@ def test_deploy_checks_runtime_when_info_omits_it():
     hub = FakeHub()
     info = SpaceInfo(id="owner/agentic-forecaster", private=True, sdk="gradio")
     hub.repo_info = lambda **kwargs: info
-    hub.get_space_runtime = lambda **kwargs: SpaceInfo(
-        id=info.id, runtime={"stage": "RUNNING", "hardware": {"current": "cpu-basic", "requested": "cpu-basic"}}
-    ).runtime
+    hub.get_space_runtime = lambda **kwargs: (
+        SpaceInfo(
+            id=info.id, runtime={"stage": "RUNNING", "hardware": {"current": "cpu-basic", "requested": "cpu-basic"}}
+        ).runtime
+    )
     assert deploy_space(info.id, hub).startswith("https://huggingface.co/spaces/")
 
 

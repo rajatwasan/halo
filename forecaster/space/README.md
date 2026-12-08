@@ -16,41 +16,63 @@ license: apache-2.0
 Team lead: @rajatwasan
 
 A forecasting project for the White Circle Halo Competition, track `ft-gemma`.
-This Space currently shows synthetic fixtures. Model evaluations, trained checkpoints and platform
-usage totals are pending. Fixture scores are interface examples and support no claim of improvement.
+The Results, Reliability and Trajectories tabs show measured evaluation runs of the base and trained
+models. No live forecast has been saved yet, so the Fresh markets tab is empty.
 
 ## What and why
 
-The project aims to improve binary prediction-market forecasts from `google/gemma-4-26B-A4B-it`.
+The project trains `google/gemma-4-26B-A4B-it` to forecast yes/no prediction-market questions.
 A forecast includes its evidence, tool calls and probability so you can inspect how it was reached.
-The target comparison is Brier score against the base model; market prices provide a reference.
+The comparison is Brier score against the base model; market prices provide a reference.
 
 ## Method
 
-The shared agent searches a cached corpus for each question, with at most six turns. Search returns
+The agent searches a cached news corpus for each question, with at most six turns. Search returns
 up to eight documents and read returns at most 12,000 characters. Documents with missing dates or
 publication dates on or after the forecast date are excluded when building the corpus and retrieving
 from it. The prompt contains no outcome or market price.
 
-The planned training stages are teacher-trajectory SFT followed by environmental GRPO using Halo 1.3.0.
-Resolved questions are split by resolution date: train before September 2026, validation in September,
-and test from October 1 through December 1. Duplicate events stay in one split. Fresh forecasts freeze
-new evidence before resolution. Checkpoints, training runs and leakage audits need final evidence.
+Training ran on Halo 1.3.0 in two stages. SFT used 280 teacher episodes from `zai-org/GLM-5.4`,
+kept when the answer parsed and scored a Brier of at most 0.2. Environmental GRPO then ran 100 steps
+of 32 episodes on 405 questions, with one minus the Brier score as the main reward and a White
+Circle policy that flags use of information from after the forecast date as a reward term.
+
+Resolved Polymarket questions are split by resolution date: train before September 2026, validation
+in September, and test from October 1 through December 1. Duplicate events stay in one split.
+
+The final forecast averages three seeds of the trained model and mixes that with the market price at
+the forecast date, 15% model and 85% market. The weight was fitted on the validation split.
 
 ## Results
 
-Measured base, SFT and RL results are pending. The Results tab reads WS4 summaries without changing
-them. It shows valid-only Brier, strict Brier with invalid answers scored at p=0.5, format failures,
-log loss, ECE and empty-corpus counts. Scores clamp probabilities to [0.01, 0.99]. Summary values are
-means across seeds, with population standard deviation reported for Brier.
+Strict Brier score on 137 test questions, mean of three seeds. Strict means a run with no parsed
+answer scores as p=0.5. Lower is better.
 
-Market Brier is matched to each run's valid answers with known prices. These subsets can differ
-between models. WS4 summaries do not provide market calibration or market log loss, so those cells
-stay blank. Reliability plots show one seed at a time and use the same bins as `forecaster.metrics.ece`.
+| Forecast | Strict Brier | Runs with no parsed answer |
+| --- | --- | --- |
+| Base model, with a final-answer prompt | 0.2351 | 8.5% |
+| Trained model, without that prompt | 0.2414 | 1.7% |
+| Market price alone | 0.2226 | |
+| Trained model, three seeds averaged, blended with the market | 0.2164 | |
 
-The fresh leaderboard counts every saved forecast, including repeated questions, timestamps and seeds.
-Only explicit binary outcomes are scored; unresolved forecasts remain pending. This view does not
-establish an event-level benchmark or ensure that an externally supplied outcome was added correctly.
+The trained model does not beat the base model: the paired difference is 0.006 ± 0.012. What
+training changed is reliability. During RL the share of episodes cut off before an answer fell from
+22% to 0%, and the trained model answers without the extra prompt the base model needs.
+
+The blend scores 0.006 ± 0.003 better than the market on the test split. On the 66 validation
+questions the gain was 0.0015, and the trained model alone scored 0.264 there against 0.219 for the
+market. The blend result is therefore suggestive, not established.
+
+The test split was corrected on December 7. A market that resolves early usually resolves YES, and
+the first split kept such markets even when their scheduled end lay after December 1, while markets
+still open were left out. That inflated the YES rate. Those questions were dropped, which took the
+split from 180 to 137, and the prompt now shows the scheduled close date. Every number here is on
+the corrected split.
+
+The Results tab shows valid-only Brier, strict Brier, format failures, log loss, ECE and empty-corpus
+counts. Scores clamp probabilities to [0.01, 0.99]. Market rows marked "Matched" cover only the
+questions that run answered, so they differ between runs. Reliability plots show one seed at a time.
+In the Trajectories tab each `read` result is cut to 400 characters, so no full article is republished.
 
 ## Reproduce
 
@@ -61,8 +83,8 @@ python3 -m pip install -r forecaster/space/requirements.txt
 python3 -m forecaster.space.app
 ```
 
-Defaults load the bundled synthetic fixtures. To display evaluation artifacts, set both
-`FORECASTER_RESULTS_DIR` and `FORECASTER_FRESH_DIR` to directories containing real outputs before
+Defaults load the exported runs under `results/`, or the synthetic fixtures when there are none. To
+display other artifacts, set both `FORECASTER_RESULTS_DIR` and `FORECASTER_FRESH_DIR` before
 starting the app. Selecting an empty results directory shows an empty dashboard. Artifacts are loaded
 at startup; restart after replacing them. Keep credentials out of artifacts.
 
@@ -73,8 +95,16 @@ python3 -m forecaster.eval.run_eval --model "$SERVED_NAME" --base-url http://loc
 ```
 
 The server is launched separately with `bash forecaster/eval/serve.sh` in the documented vLLM image.
-Run the same evaluation for base and trained models against identical questions, corpora and seeds.
-Final checkpoint IDs, dataset revisions, serving hardware and clean-checkout results remain pending.
+Run it for base and trained models on identical questions, corpora and seeds, with `--no-final-nudge`
+for the trained model. Then score the blend and export a run into this Space:
+
+```bash
+python3 -m forecaster.eval.blend --run-dir "$RUN" --questions "$QUESTIONS" --fit-run-dir "$VAL_RUN" --fit-questions "$VAL_QUESTIONS"
+python3 -m forecaster.space.public_results --run-dir "$RUN" --name rl-checkpoint-100 --role RL
+```
+
+Training and evaluation ran on HuggingFace Jobs with H200 GPUs: one for SFT and each eval, two for RL.
+Public checkpoint IDs, dataset revisions and a clean-checkout rerun remain pending.
 The evaluation package uses the standard library and installs no dashboard dependencies.
 
 ### Artifact layout
@@ -84,6 +114,7 @@ results/<model_slug>/summary.json
 results/<model_slug>/trajectories_seed0.jsonl
 results/<model_slug>/trajectories_seed1.jsonl
 results/<model_slug>/trajectories_seed2.jsonl
+results/<model_slug>/blend.json
 fresh/forecasts.jsonl
 fresh/*.json
 ```
@@ -92,12 +123,12 @@ Fresh JSON files contain a forecast record or list of records with `question_id`
 `probability` and optional binary `outcome`. WS4's ledger is also accepted; its original rows have no
 outcome. Keep a forecast in one input file to avoid counting it twice. Nested raw `market.json`
 snapshots are not interpreted as forecast records. Traces retain messages, reasoning and tool calls.
-Model roles use the base Hub ID and the `forecaster-sft` / `forecaster-rl` suffixes; other names show
-as Other with their full model identity.
+An exported run carries its role in `config.role`. Without one, roles use the base Hub ID and the
+`forecaster-sft` / `forecaster-rl` suffixes; other names show as Other with their full model identity.
 
 ### Private Space deployment
 
-Stage `app.py`, `requirements.txt`, `README.md` and `fixtures/` from this directory at the Space root.
+Stage `app.py`, `requirements.txt`, `README.md`, `fixtures/` and `results/` from this directory at the Space root.
 Also include `forecaster/__init__.py`, `forecaster/schema.py` and `forecaster/metrics.py` under
 `forecaster/` so the app imports the shared contract. The deployment helper stages exactly these
 files and refuses an existing public Space:
@@ -115,26 +146,29 @@ python3 -m forecaster.space.deploy --stage-only /tmp/forecaster-space
 
 ## Third-party materials
 
-The planned base model is Google's `google/gemma-4-26B-A4B-it`; pin its revision and verify its model
-card before final submission. Halo 1.3.0 supplies training. Gradio 5.49.1 supplies this dashboard.
-Question adapters target Polymarket, Kalshi, Metaculus and Manifold; corpus providers target GDELT,
-Firecrawl and optional CC-NEWS. The bundled question and corpus fixtures are hand-made synthetic data.
-Final dataset revisions, source licenses, checkpoint revisions and the owner's reused-work disclosure
-remain to be supplied. No third-party article corpus is bundled with this Space.
+The base model is Google's `google/gemma-4-26B-A4B-it`. Halo 1.3.0 supplies training and Gradio 5.49.1
+this dashboard. Teacher episodes came from `zai-org/GLM-5.4`. Every question and market price is from
+Polymarket. The RL and eval corpora hold 1,925 documents found through Tavily and 510 through
+Firecrawl; the teacher corpus also used GDELT. Trajectories here quote search snippets and short
+article excerpts with their source urls. Dataset revisions, source licenses, the checkpoint revision
+and the owner's reused-work disclosure remain to be supplied.
 
 ## Platforms used
 
-| Platform | Intended role | Evidence status |
+| Platform | What ran there | How much |
 | --- | --- | --- |
-| Hugging Face | Private datasets, checkpoints, Jobs and this Space | Deployment and compute evidence pending |
-| Firecrawl | Date-bounded test, validation and fresh corpora | Usage totals pending WS2/WS4 |
-| Nebius Token Factory | Query generation and teacher trajectories | Configured teacher `Qwen/Qwen3-30B-A3B-Instruct-2507`; generation evidence pending WS5 |
-| OpenRouter | Leakage audits | Judge identity, runs and usage totals pending |
-| White Circle | Halo training and a leakage guard | Quota, reward integration and usage evidence pending WS3/WS6 |
+| Hugging Face | Jobs for SFT, RL and every eval on H200 GPUs; private datasets, checkpoints and this Space | Two RL runs of about 3.5 hours on two H200s each, two SFT runs and about ten evals; dollar total pending |
+| Firecrawl | Search for dated news documents, and the corpus of each live forecast | 510 of the 2,435 documents in the RL and eval corpora; credit total pending |
+| Nebius Token Factory | Teacher episodes with `zai-org/GLM-5.4` and search-query generation | 842 teacher episodes; spend total pending |
+| OpenRouter | Evidence audits of teacher episodes | Usage total pending |
+| White Circle | Halo for all training, and a leakage-guard policy scored during RL | The guard scored 56% of RL episodes and flagged 4% of those; the rest hit the API rate limit and were priced neutral |
+
+Tavily, which is not a partner platform, supplied the other 1,925 corpus documents.
 
 ## Limits
 
-This dashboard reads artifacts and performs no inference or live search. It cannot establish provenance
-or absence of leakage from a summary alone. General capability regressions, sharpness, no-search
-ablations and final three-seed gains require measured evaluation evidence. Public release, final review,
-public artifact links and the X post are owner actions.
+The trained model does not beat the base model on Brier score, and the blend's gain over the market is
+within about two standard errors. The blend weight was fitted on 66 validation questions. Every
+question is from Polymarket, over two months. This dashboard reads saved artifacts and runs no
+inference or live search. General capability regressions and a no-search ablation were not measured.
+Public release, final review, public artifact links and the X post are owner actions.

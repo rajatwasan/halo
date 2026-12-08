@@ -6,6 +6,7 @@ import os
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Literal, get_args
 
 import gradio as gr
 
@@ -28,6 +29,7 @@ RESULT_HEADERS = (
     "Format failure rate",
     "Mean tool calls",
 )
+Role = Literal["Base", "SFT", "RL", "Other"]
 FRESH_HEADERS = ("Model", "Forecasts", "Resolved", "Valid resolved", "Brier", "Brier strict", "Matched market Brier")
 
 
@@ -36,6 +38,7 @@ class ResultRun:
     slug: str
     summary: dict
     trajectories: list[Trajectory]
+    blend: dict | None = None
 
 
 @dataclass
@@ -77,7 +80,9 @@ def load_dashboard(results: str | Path, fresh: str | Path) -> Dashboard:
             for trajectory_path in sorted(path.parent.glob("trajectories_seed*.jsonl"))
             for t in read_jsonl(trajectory_path, Trajectory)
         ]
-        runs.append(ResultRun(path.parent.name, summary, trajectories))
+        blend_path = path.parent / "blend.json"
+        blend = json.loads(blend_path.read_text(encoding="utf-8")) if blend_path.exists() else None
+        runs.append(ResultRun(path.parent.name, summary, trajectories, blend))
     records = []
     ledger = Path(fresh) / "forecasts.jsonl"
     if ledger.exists():
@@ -98,7 +103,11 @@ def load_dashboard(results: str | Path, fresh: str | Path) -> Dashboard:
     return Dashboard(runs, records)
 
 
-def _role(model: str) -> str:
+def _role(config: dict) -> Role:
+    """The run's exported ``role`` when it carries one, else read from its model name."""
+    model = config["model"]
+    if config.get("role") in get_args(Role):
+        return config["role"]
     if model == BASE_MODEL:
         return "Base"
     if model.lower().endswith("forecaster-sft"):
@@ -117,7 +126,7 @@ def results_rows(dashboard: Dashboard) -> list[list]:
         status = "Synthetic fixture" if summary["config"].get("fixture") else "Evaluation output"
         rows.append(
             [
-                _role(model),
+                _role(summary["config"]),
                 f"{model} ({run.slug}; {'search' if summary['config'].get('search', True) else 'no-search'})",
                 status,
                 summary.get("n_questions"),
@@ -148,6 +157,19 @@ def results_rows(dashboard: Dashboard) -> list[list]:
                     None,
                 ]
             )
+        if run.blend is not None:
+            blend_row = [None] * len(RESULT_HEADERS)
+            blend_row[:4] = [
+                "Blend",
+                f"Seed average of {model} at {run.blend['weight']:.0%}, market price for the rest ({run.slug})",
+                status,
+                run.blend["n"],
+            ]
+            blend_row[RESULT_HEADERS.index("Brier strict")] = run.blend["blend_brier"]
+            market_row = [None] * len(RESULT_HEADERS)
+            market_row[:4] = ["Market", f"Every priced question of {run.slug}", status, run.blend["n"]]
+            market_row[RESULT_HEADERS.index("Brier strict")] = run.blend["market_brier"]
+            rows += [blend_row, market_row]
     return rows
 
 
@@ -204,9 +226,11 @@ def fresh_leaderboard(records: list[dict]) -> list[list]:
 
 def build_app(dashboard: Dashboard | None = None) -> gr.Blocks:
     if dashboard is None:
+        # Exported eval runs replace the synthetic fixtures as soon as one is present.
+        data = APP_DIR if any((APP_DIR / "results").glob("*/summary.json")) else APP_DIR / "fixtures"
         dashboard = load_dashboard(
-            os.environ.get("FORECASTER_RESULTS_DIR", APP_DIR / "fixtures" / "results"),
-            os.environ.get("FORECASTER_FRESH_DIR", APP_DIR / "fixtures" / "fresh"),
+            os.environ.get("FORECASTER_RESULTS_DIR", data / "results"),
+            os.environ.get("FORECASTER_FRESH_DIR", data / "fresh"),
         )
     run_by_slug = {run.slug: run for run in dashboard.runs}
     choices = list(run_by_slug)
@@ -250,6 +274,7 @@ def build_app(dashboard: Dashboard | None = None) -> gr.Blocks:
                 "Lower Brier is better. Brier uses valid resolved answers; strict Brier scores invalid answers at "
                 "p=0.5. Metrics are means across seeds; std is the population standard deviation. "
                 "Market rows cover the corresponding run's valid answers with known prices, so their samples may differ. "
+                "A Blend row scores the seed-averaged forecast mixed with the market price, beside the market on the same questions. "
                 "Unavailable values remain blank. Market log loss and calibration are not provided by WS4."
             )
             gr.Dataframe(headers=list(RESULT_HEADERS), value=results_rows(dashboard), interactive=False)

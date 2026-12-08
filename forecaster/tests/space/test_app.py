@@ -192,3 +192,29 @@ def test_results_identify_search_and_no_search_runs():
     rows = results_rows(replace(dashboard, runs=[original, ablation]))
     assert rows[0][1] != rows[2][1]
     assert "no-search" in rows[2][1]
+
+
+def test_exported_role_and_blend_rows(tmp_path):
+    run_dir = tmp_path / "results" / "rl-checkpoint"
+    run_dir.mkdir(parents=True)
+    summary = {
+        "config": {"model": "eval-abc", "role": "RL"},
+        "n_questions": 2,
+        "overall": {"mean": {"brier": 0.2, "brier_strict": 0.21, "market_brier": 0.19}, "std": {}},
+    }
+    (run_dir / "summary.json").write_text(json.dumps(summary))
+    blend = {"n": 2, "weight": 0.15, "blend_brier": 0.17, "model_brier": 0.2, "market_brier": 0.18}
+    (run_dir / "blend.json").write_text(json.dumps(blend))
+    rows = results_rows(load_dashboard(tmp_path / "results", tmp_path / "fresh"))
+    assert [row[0] for row in rows] == ["RL", "Market", "Blend", "Market"]
+    assert "15%" in rows[2][1] and rows[2][6] == 0.17 and rows[2][5] is None
+    assert rows[3][6] == 0.18 and rows[3][3] == 2
+
+
+def test_role_falls_back_to_the_model_name_without_an_exported_role(tmp_path):
+    run_dir = tmp_path / "results" / "run"
+    run_dir.mkdir(parents=True)
+    summary = {"config": {"model": "eval-abc", "role": "Winner"}, "overall": {"mean": {}}}
+    (run_dir / "summary.json").write_text(json.dumps(summary))
+    (row,) = results_rows(load_dashboard(tmp_path / "results", tmp_path / "fresh"))
+    assert row[0] == "Other"
