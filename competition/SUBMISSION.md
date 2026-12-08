@@ -10,13 +10,29 @@
 
 ## What changed and why
 
-The shared forecaster package runs a search-using agent over date-bounded cached corpora.
-The Space displays evaluation summaries, calibration, trajectories and frozen fresh forecasts.
-It currently contains synthetic fixtures. SFT and RL training evidence is pending.
+The forecaster is a search-using agent for yes/no prediction-market questions. For each question it
+searches and reads a cached news corpus that holds nothing published on or after the forecast date,
+then answers with a probability. Gemma 4 26B-A4B was trained in two stages on Halo 1.3.0: SFT on
+teacher trajectories, then multi-turn environmental GRPO with a Brier reward and a White Circle
+leakage guard as a reward term.
+
+The final forecast averages three seeds of the trained model and blends that with the market price
+at the forecast date, with 15% weight on the model. The weight was fitted on the validation split.
+The model's prompt does not contain the market price.
 
 ## Result
 
-Measured base and trained Brier scores are pending. The manifest contains no fixture scores.
+Strict Brier score, lower is better, mean of three seeds on 137 Polymarket test questions resolved
+between Oct 1 and Dec 1 2026. An unparsed answer scores as p=0.5.
+
+- Base model, with a final-answer prompt: 0.2351. It gave no parsed answer in 8.5% of runs.
+- Trained model, without that prompt: 0.2414. It gave no parsed answer in 1.7% of runs.
+- The paired difference is 0.006 ± 0.012, so the two are equal within noise.
+- Market price alone: 0.2226. Trained model blended with it: 0.2164.
+
+The test split was corrected on Dec 7. Markets that resolved early while their scheduled end lay
+past Dec 1 were dropped, which took the split from 180 to 137 questions, and the prompt now shows
+the scheduled close date. All numbers above are on the corrected split.
 
 ## How to reproduce
 
@@ -26,19 +42,23 @@ The manifest's finetune.eval_command scores an already served model:
 python3 -m forecaster.eval.run_eval --model "$SERVED_NAME" --base-url http://localhost:8000/v1 --questions "$QUESTIONS" --corpus "$CORPUS" --seeds 0 1 2 --out /tmp/forecaster-results
 ```
 
-Set the model name and question/corpus paths, and start its server as the Space writeup describes.
-The final run.command, artifact revisions, hardware and clean-checkout evidence remain pending.
+Add `--no-final-nudge` for the trained model. `python3 -m forecaster.eval.blend` scores the blend
+from that run's output directory. Training ran on HuggingFace Jobs, one H200 for SFT and two for RL,
+with the manifest's finetune.command. The final run.command and a clean-checkout rerun are pending.
 
 ## What it builds on
 
-The owner's reused-work disclosure remains pending. The Space writeup lists planned third-party
-materials; generated_with stays empty until the teacher run produces the training data.
+The RL config is adapted from Halo's Gemma 4 environmental GRPO example. Teacher trajectories came
+from zai-org/GLM-5.4 on Nebius Token Factory. Every question is from Polymarket. The RL and eval
+corpora hold 1,925 documents found through Tavily and 510 through Firecrawl; the teacher corpus also
+used GDELT. The owner's reused-work disclosure in builds_on is pending.
 
 ## Limits
 
-No measured improvement, trained checkpoint or final dataset is claimed. Partner usage totals,
-public artifact links and the final evaluation need upstream evidence. The owner handles public
-release and final review.
+The trained model does not beat the base model on Brier score. The blend's gain over the market is
+0.006 ± 0.003 on the test split and 0.0015 on validation, so it is not established. The blend weight
+was fitted on 66 validation questions, and every test question is from Polymarket. The checkpoint,
+datasets, writeup and post are not public yet, and the Space still shows synthetic fixtures.
 
 ## Acknowledgment
 

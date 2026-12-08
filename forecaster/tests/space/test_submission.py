@@ -26,8 +26,10 @@ def test_submission_matches_organizer_template_fields_and_types():
     assert actual["final_review"] is False
     assert actual["track"] == "ft-gemma"
     assert actual["partner_tracks"] == ["firecrawl", "white-circle", "nebius", "openrouter"]
-    assert actual["finetune"]["generated_with"] == []
+    assert actual["finetune"]["generated_with"] == ["Nebius Token Factory: zai-org/GLM-5.4"]
     assert actual["finetune"]["eval_command"].startswith("python3 -m forecaster.eval.run_eval ")
     assert "--seeds 0 1 2" in actual["finetune"]["eval_command"]
-    assert actual["result"]["baseline"] is None and actual["result"]["value"] is None
+    assert actual["result"]["repeats"] == 3
+    for point in [actual["result"], *actual["result"]["points"]]:
+        assert 0 <= point["baseline"] <= 1 and 0 <= point["value"] <= 1
     assert actual["writeup"] == ""
