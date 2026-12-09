@@ -23,8 +23,9 @@ def test_staged_bundle_contains_only_the_space_and_shared_contract(tmp_path):
     assert not any(name.startswith(("halo/", ".git/", "forecaster/tests/")) or name.endswith(".pyc") for name in files)
     assert not any("TOKEN" in name or name.endswith(".env") for name in files)
     assert all(p.stat().st_size < 10_000_000 for p in bundle.rglob("*") if p.is_file())
-    exported = {p.relative_to(APP_DIR).as_posix() for p in (APP_DIR / "results").rglob("*.json*")}
-    assert exported and exported <= files
+    for name in ("results", "fresh"):
+        exported = {p.relative_to(APP_DIR).as_posix() for p in (APP_DIR / name).rglob("*.json*")}
+        assert exported and exported <= files
     with pytest.raises(FileExistsError):
         stage_bundle(bundle)
 

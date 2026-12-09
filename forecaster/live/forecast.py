@@ -40,32 +40,30 @@ def build_live_corpus(question: Question, n_queries: int, max_docs: int) -> list
     return Auditor(client=queries_client).filter(question, docs)
 
 
-def forecast_question(
+def create_snapshot_dir(q: Question, out: str, now: datetime) -> Path:
+    """Claim ``<out>/<question>/<UTC time>/`` for one forecast; raises when it is already taken."""
+    snapshot = Path(out) / q.id.replace(":", "_").replace("/", "_") / now.strftime("%Y%m%dT%H%M%SZ")
+    snapshot.mkdir(parents=True, exist_ok=False)
+    return snapshot
+
+
+def save_forecast(
     q: Question,
     market: dict,
     docs: list[Doc],
-    client,
+    trajs: list[Trajectory],
     model: str,
-    seeds: Sequence[int],
     out: str,
+    snapshot: Path,
     now: datetime,
     blend_weight: float | None = None,
-    final_nudge: bool = True,
-) -> list[Trajectory]:
-    """Run the agent on ``q`` over ``docs`` once per seed and write the frozen snapshot plus a ledger line.
+) -> dict:
+    """Write the frozen evidence of ``trajs`` into ``snapshot`` and append the forecast to the ledger under ``out``.
 
     The ledger's ``probability`` is the seed mean (``model_probability``), blended with ``q.market_prob`` at
     ``blend_weight`` on the model when one is given; it is ``None`` when no seed answered and nothing is blended.
     The snapshot keeps every collected doc: replaying it through ``CorpusIndex`` applies the same date guard.
     """
-    if not seeds:
-        raise ValueError("Pass at least one seed.")
-    relative = Path(q.id.replace(":", "_").replace("/", "_")) / now.strftime("%Y%m%dT%H%M%SZ")
-    snapshot = Path(out) / relative
-    # Claimed before the paid run, so a clash fails before it rather than losing its result.
-    snapshot.mkdir(parents=True, exist_ok=False)
-    index = CorpusIndex(docs, cutoff=q.forecast_date)
-    trajs = [run_episode(client, model, q, index, seed, final_nudge=final_nudge) for seed in seeds]
     model_probability = seed_mean(trajs)[q.id]
     probability = (
         model_probability if blend_weight is None else blend_forecast(model_probability, q.market_prob, blend_weight)
@@ -82,17 +80,40 @@ def forecast_question(
         "forecast_time": now.isoformat(),
         "close_date": q.close_date.isoformat(),
         "model": model,
-        "seeds": list(seeds),
+        "seeds": [t.seed for t in trajs],
         "probability": probability,
         "model_probability": model_probability,
         "blend_weight": blend_weight,
         "finishes": [t.finish for t in trajs],
-        "n_docs": len(index),
+        "n_docs": len(CorpusIndex(docs, cutoff=q.forecast_date)),
         "market_prob": q.market_prob,
-        "snapshot": relative.as_posix(),
+        "snapshot": snapshot.relative_to(out).as_posix(),
     }
     with open(Path(out) / "forecasts.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(record) + "\n")
+    return record
+
+
+def forecast_question(
+    q: Question,
+    market: dict,
+    docs: list[Doc],
+    client,
+    model: str,
+    seeds: Sequence[int],
+    out: str,
+    now: datetime,
+    blend_weight: float | None = None,
+    final_nudge: bool = True,
+) -> list[Trajectory]:
+    """Run the agent on ``q`` over ``docs`` once per seed, then freeze the snapshot and the ledger line."""
+    if not seeds:
+        raise ValueError("Pass at least one seed.")
+    # Claimed before the paid run, so a clash fails before it rather than losing its result.
+    snapshot = create_snapshot_dir(q, out, now)
+    index = CorpusIndex(docs, cutoff=q.forecast_date)
+    trajs = [run_episode(client, model, q, index, seed, final_nudge=final_nudge) for seed in seeds]
+    save_forecast(q, market, docs, trajs, model, out, snapshot, now, blend_weight)
     return trajs
 
 

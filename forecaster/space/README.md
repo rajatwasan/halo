@@ -17,7 +17,8 @@ Team lead: @rajatwasan
 
 A forecasting project for the White Circle Halo Competition, track `ft-gemma`.
 The Results, Reliability and Trajectories tabs show measured evaluation runs of the base and trained
-models. No live forecast has been saved yet, so the Fresh markets tab is empty.
+models. The Fresh markets tab holds forecasts made on Dec 8 for nine open Polymarket markets that
+close by Dec 13. None has resolved yet, so the tab shows no score.
 
 ## What and why
 

@@ -3,9 +3,11 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from forecaster.live import forecast
+from forecaster.agent.loop import run_episode
+from forecaster.live import eval_run, forecast
 from forecaster.live.markets import polymarket_question
-from forecaster.schema import Doc, Question, Trajectory, read_jsonl
+from forecaster.retrieval import CorpusIndex
+from forecaster.schema import Doc, Question, Trajectory, read_jsonl, write_jsonl
 from forecaster.tests.live.test_markets import POLY
 from forecaster.tests.scripted_client import ScriptedClient, tool_call, turn
 
@@ -138,3 +140,45 @@ def test_forecast_question_refuses_no_seeds_before_claiming_a_snapshot(tmp_path)
     with pytest.raises(ValueError, match="seed"):
         forecast.forecast_question(q, POLY, [], _client(), "m", [], str(tmp_path), now=NOW)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_eval_run_freezes_one_forecast_per_market_from_job_trajectories(tmp_path):
+    q = polymarket_question(POLY, TODAY)
+    index = CorpusIndex([], cutoff=q.forecast_date)
+    run = tmp_path / "run"
+    run.mkdir()
+    for seed, p in enumerate([0.2, 0.6]):
+        write_jsonl(run / f"trajectories_seed{seed}.jsonl", [run_episode(_client([p]), "served", q, index, seed)])
+    write_jsonl(tmp_path / "questions.jsonl", [q])
+    write_jsonl(tmp_path / "corpus.jsonl", [_doc(q, "old", date(2026, 11, 1))])
+    markets = tmp_path / "markets.json"
+    markets.write_text(json.dumps({"forecast_time": NOW.isoformat(), "markets": {q.id: POLY}}))
+    args = [str(run), str(tmp_path / "questions.jsonl"), str(tmp_path / "corpus.jsonl"), str(markets)]
+
+    (record,) = eval_run.main(*args, model="rl", out=str(tmp_path / "fresh"), blend_weight=0.5)
+
+    assert record == _ledger(tmp_path / "fresh")
+    assert record["model"] == "rl" and record["seeds"] == [0, 1] and record["n_docs"] == 1
+    assert record["model_probability"] == pytest.approx(0.4)
+    assert record["probability"] == pytest.approx(0.5 * 0.4 + 0.5 * 0.0005)
+    assert record["forecast_time"] == NOW.isoformat()
+    snap = tmp_path / "fresh" / record["snapshot"]
+    assert len(read_jsonl(snap / "trajectory.jsonl", Trajectory)) == 2
+    assert json.loads((snap / "market.json").read_text()) == POLY
+
+
+def test_eval_run_refuses_a_market_the_run_never_played(tmp_path):
+    q = polymarket_question(POLY, TODAY)
+    run = tmp_path / "run"
+    run.mkdir()
+    write_jsonl(run / "trajectories_seed0.jsonl", [])
+    write_jsonl(tmp_path / "questions.jsonl", [q])
+    write_jsonl(tmp_path / "corpus.jsonl", [])
+    markets = tmp_path / "markets.json"
+    markets.write_text(json.dumps({"forecast_time": NOW.isoformat(), "markets": {q.id: POLY}}))
+    with pytest.raises(ValueError, match=q.id):
+        eval_run.main(
+            str(run), str(tmp_path / "questions.jsonl"), str(tmp_path / "corpus.jsonl"), str(markets), "rl",
+            str(tmp_path / "fresh"),
+        )  # fmt: skip
+    assert not (tmp_path / "fresh").exists()

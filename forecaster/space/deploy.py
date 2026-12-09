@@ -17,12 +17,13 @@ PACKAGE_DIR = APP_DIR.parent
 
 
 def stage_bundle(destination: str | Path) -> Path:
-    """Create a new standalone bundle with the app, its fixtures and exported results, and the scoring contract."""
+    """Create a new standalone bundle with the app, its fixtures, exported results and fresh ledger, and the scoring
+    contract."""
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=False)
     for name in ("app.py", "requirements.txt", "README.md"):
         shutil.copyfile(APP_DIR / name, destination / name)
-    for source in [*(APP_DIR / "fixtures").rglob("*"), *(APP_DIR / "results").rglob("*")]:
+    for source in [p for name in ("fixtures", "results", "fresh") for p in (APP_DIR / name).rglob("*")]:
         if source.is_file() and source.suffix in (".json", ".jsonl"):
             target = destination / source.relative_to(APP_DIR)
             target.parent.mkdir(parents=True, exist_ok=True)
