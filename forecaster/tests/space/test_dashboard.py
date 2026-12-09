@@ -6,8 +6,7 @@ import pytest
 
 from forecaster.metrics import ece
 from forecaster.schema import Trajectory, write_jsonl
-from forecaster.space.app import (
-    build_app,
+from forecaster.space.dashboard import (
     fresh_leaderboard,
     load_dashboard,
     reliability_bins,
@@ -18,7 +17,7 @@ from forecaster.space.app import (
 FIXTURES = Path(__file__).parents[2] / "space" / "fixtures"
 
 
-def test_app_loads_with_fixture_results():
+def test_dashboard_loads_the_fixture_results():
     dashboard = load_dashboard(FIXTURES / "results", FIXTURES / "fresh")
     assert {run.summary["config"]["model"] for run in dashboard.runs} == {
         "google/gemma-4-26B-A4B-it",
@@ -28,14 +27,6 @@ def test_app_loads_with_fixture_results():
     rows = results_rows(dashboard)
     assert {row[0] for row in rows} == {"Base", "SFT", "RL", "Market"}
     assert len([row for row in rows if row[0] == "Market"]) == 3
-    app = build_app(dashboard)
-    config = app.get_config_file()
-    assert {"Results", "Reliability", "Trajectories", "Fresh markets", "Writeup"} <= {
-        component["props"].get("label") for component in config["components"]
-    }
-    assert any(component["type"] == "json" for component in config["components"])
-    assert "fixture" in json.dumps(config).lower()
-    app.close()
 
 
 @pytest.mark.parametrize("bins", [1, 5, 10, 20])
@@ -72,9 +63,6 @@ def test_real_results_do_not_fall_back_to_fixtures(tmp_path):
     dashboard = load_dashboard(tmp_path / "results", tmp_path / "fresh")
     assert dashboard.runs == [] and dashboard.fresh == []
     assert results_rows(dashboard) == []
-    app = build_app(dashboard)
-    assert "No evaluation results" in json.dumps(app.get_config_file())
-    app.close()
 
 
 def test_loader_uses_ws4_summary_and_keeps_invalid_trajectories(tmp_path):
@@ -154,22 +142,6 @@ def test_fresh_unresolved_invalid_and_duplicates_are_counted_explicitly():
         {"model": "m", "probability": 0.8, "outcome": 1},
     ]
     assert fresh_leaderboard(records) == [["m", 4, 3, 2, pytest.approx(0.04), pytest.approx(0.11), None]]
-
-
-def test_callbacks_handle_cleared_choices_and_enable_later_seeds(tmp_path):
-    dashboard = load_dashboard(FIXTURES / "results", FIXTURES / "fresh")
-    dashboard.runs[0].trajectories = []
-    app = build_app(dashboard)
-    callbacks = {f.fn.__name__: f.fn for f in app.fns.values()}
-    dropdown, _ = callbacks["select_run"](dashboard.runs[1].slug)
-    assert dropdown.interactive is True
-    dropdown, text = callbacks["select_run"](None)
-    assert dropdown.choices == []
-    assert "Select" in text
-    assert "Select" in callbacks["select_seed"](None, None)
-    trace_callback = next(f.fn for f in app.fns.values() if f.fn.__name__ not in {"select_run", "select_seed"})
-    assert trace_callback(None) == {}
-    app.close()
 
 
 @pytest.mark.parametrize("market_prob", ["bad", float("nan"), 1.2])

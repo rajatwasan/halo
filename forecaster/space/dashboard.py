@@ -1,14 +1,11 @@
-"""Read-only Gradio dashboard for cached evaluation runs and frozen fresh forecasts."""
+"""Tables and plots of cached evaluation runs and frozen fresh forecasts, as the Space shows them."""
 
 import json
 import math
-import os
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, get_args
-
-import gradio as gr
 
 from forecaster.metrics import brier, clamp
 from forecaster.schema import Trajectory, read_jsonl
@@ -222,100 +219,3 @@ def fresh_leaderboard(records: list[dict]) -> list[list]:
             ]
         )
     return sorted(rows, key=lambda row: (row[5] is None, row[5] if row[5] is not None else 0, row[0]))
-
-
-def build_app(dashboard: Dashboard | None = None) -> gr.Blocks:
-    if dashboard is None:
-        # Exported eval runs replace the synthetic fixtures as soon as one is present.
-        data = APP_DIR if any((APP_DIR / "results").glob("*/summary.json")) else APP_DIR / "fixtures"
-        dashboard = load_dashboard(
-            os.environ.get("FORECASTER_RESULTS_DIR", data / "results"),
-            os.environ.get("FORECASTER_FRESH_DIR", data / "fresh"),
-        )
-    run_by_slug = {run.slug: run for run in dashboard.runs}
-    choices = list(run_by_slug)
-    first = choices[0] if choices else None
-    seeds = sorted({t.seed for t in run_by_slug[first].trajectories}) if first else []
-    traces = {
-        f"{run.slug} | seed={t.seed} | {t.question_id} | {i}": asdict(t)
-        for run in dashboard.runs
-        for i, t in enumerate(run.trajectories)
-    }
-    trace_names = list(traces)
-
-    def select_run(slug):
-        if slug not in run_by_slug:
-            return gr.Dropdown(choices=[], value=None, interactive=False), "<p>Select an evaluation run.</p>"
-        run = run_by_slug[slug]
-        run_seeds = sorted({t.seed for t in run.trajectories})
-        seed = run_seeds[0] if run_seeds else None
-        return gr.Dropdown(choices=run_seeds, value=seed, interactive=bool(run_seeds)), render_reliability(run, seed)
-
-    def select_seed(slug, seed):
-        if slug not in run_by_slug or seed is None:
-            return "<p>Select a run and seed.</p>"
-        return render_reliability(run_by_slug[slug], int(seed))
-
-    def select_trace(name):
-        return traces.get(name, {})
-
-    with gr.Blocks(title="Agentic forecaster", analytics_enabled=False) as app:
-        gr.Markdown(
-            "# Agentic forecaster\nSearch, calibration and frozen forecasts for the White Circle Halo Competition."
-        )
-        if any(run.summary["config"].get("fixture") for run in dashboard.runs):
-            gr.Markdown(
-                "## Synthetic fixture data\nThese examples demonstrate the interface. They are not measured model results."
-            )
-        if not dashboard.runs:
-            gr.Markdown("No evaluation results are available yet.")
-        with gr.Tab("Results"):
-            gr.Markdown(
-                "Lower Brier is better. Brier uses valid resolved answers; strict Brier scores invalid answers at "
-                "p=0.5. Metrics are means across seeds; std is the population standard deviation. "
-                "Market rows cover the corresponding run's valid answers with known prices, so their samples may differ. "
-                "A Blend row scores the seed-averaged forecast mixed with the market price, beside the market on the same questions. "
-                "Unavailable values remain blank. Market log loss and calibration are not provided by WS4."
-            )
-            gr.Dataframe(headers=list(RESULT_HEADERS), value=results_rows(dashboard), interactive=False)
-            gr.JSON(value={run.slug: run.summary for run in dashboard.runs}, label="Full summaries and breakdowns")
-        with gr.Tab("Reliability"):
-            gr.Markdown(
-                "Each plot uses one seed, ten equal-width bins and valid resolved answers clamped to [0.01, 0.99]. Hover over a point for its count. Empty bins have no point."
-            )
-            run_choice = gr.Dropdown(choices=choices, value=first, label="Evaluation run", interactive=bool(choices))
-            seed_choice = gr.Dropdown(
-                choices=seeds, value=seeds[0] if seeds else None, label="Seed", interactive=bool(seeds)
-            )
-            plot = gr.HTML(
-                value=render_reliability(run_by_slug[first], seeds[0]) if seeds else "<p>No trajectories.</p>"
-            )
-            run_choice.change(select_run, run_choice, [seed_choice, plot], api_name=False)
-            seed_choice.change(select_seed, [run_choice, seed_choice], plot, api_name=False)
-        with gr.Tab("Trajectories"):
-            trace_choice = gr.Dropdown(
-                choices=trace_names,
-                value=trace_names[0] if trace_names else None,
-                label="Forecast trace",
-                interactive=bool(trace_names),
-            )
-            trace = gr.JSON(
-                value=traces[trace_names[0]] if trace_names else {}, label="Messages, reasoning and tool calls"
-            )
-            trace_choice.change(select_trace, trace_choice, trace, api_name=False)
-        with gr.Tab("Fresh markets"):
-            if any(record.get("fixture") for record in dashboard.fresh):
-                gr.Markdown("Synthetic fixture forecasts are shown here.")
-            gr.Markdown(
-                "Ranked by strict Brier on explicitly resolved forecasts. Pending outcomes are unscored. Every frozen forecast counts separately, including repeated questions and seeds; this is a per-forecast view, not a deduplicated event benchmark."
-            )
-            gr.Dataframe(headers=list(FRESH_HEADERS), value=fresh_leaderboard(dashboard.fresh), interactive=False)
-            gr.JSON(value=dashboard.fresh, label="Frozen forecasts and pending outcomes")
-        with gr.Tab("Writeup"):
-            writeup = (APP_DIR / "README.md").read_text(encoding="utf-8")
-            gr.Markdown(writeup.split("---", 2)[-1] if writeup.startswith("---\n") else writeup)
-    return app
-
-
-if __name__ == "__main__":
-    build_app().launch(server_name="0.0.0.0", share=False, show_error=False)

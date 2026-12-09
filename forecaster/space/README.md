@@ -3,10 +3,8 @@ title: Agentic forecaster
 emoji: 📊
 colorFrom: blue
 colorTo: indigo
-sdk: gradio
-sdk_version: 5.49.1
-python_version: "3.12"
-app_file: app.py
+sdk: static
+app_file: index.html
 pinned: false
 license: apache-2.0
 ---
@@ -77,17 +75,17 @@ In the Trajectories tab each `read` result is cut to 400 characters, so no full 
 
 ## Reproduce
 
-For the local dashboard, from the private checkout:
+To build this site locally, from the private checkout:
 
 ```bash
-python3 -m pip install -r forecaster/space/requirements.txt
-python3 -m forecaster.space.app
+python3 -m pip install markdown-it-py
+python3 -m forecaster.space.site --out /tmp/forecaster-site
+python3 -m http.server --directory /tmp/forecaster-site
 ```
 
-Defaults load the exported runs under `results/`, or the synthetic fixtures when there are none. To
-display other artifacts, set both `FORECASTER_RESULTS_DIR` and `FORECASTER_FRESH_DIR` before
-starting the app. Selecting an empty results directory shows an empty dashboard. Artifacts are loaded
-at startup; restart after replacing them. Keep credentials out of artifacts.
+It reads the exported runs under `results/` and the ledger under `fresh/`; `--results` and `--fresh`
+point it at other artifacts. The page fetches trajectory files, so open it through a web server and
+not as a file. Keep credentials out of artifacts.
 
 WS4's evaluation command, with an existing OpenAI-compatible model server, is:
 
@@ -106,7 +104,7 @@ python3 -m forecaster.space.public_results --run-dir "$RUN" --name rl-checkpoint
 
 Training and evaluation ran on HuggingFace Jobs with H200 GPUs: one for SFT and each eval, two for RL.
 Public checkpoint IDs, dataset revisions and a clean-checkout rerun remain pending.
-The evaluation package uses the standard library and installs no dashboard dependencies.
+The evaluation package uses the standard library alone.
 
 ### Artifact layout
 
@@ -138,7 +136,7 @@ files and refuses an existing public Space:
 python3 -m forecaster.space.deploy --repo-id "$HF_USER/agentic-forecaster"
 ```
 
-It reads `HF_TOKEN` from the environment, uses free CPU hardware and creates a private Gradio Space.
+It reads `HF_TOKEN` from the environment and creates a private static Space, which runs on no hardware.
 It never changes repository visibility. The local command can stage a bundle without network access:
 
 ```bash
@@ -147,8 +145,8 @@ python3 -m forecaster.space.deploy --stage-only /tmp/forecaster-space
 
 ## Third-party materials
 
-The base model is Google's `google/gemma-4-26B-A4B-it`. Halo 1.3.0 supplies training and Gradio 5.49.1
-this dashboard. Teacher episodes came from `zai-org/GLM-5.4`. Every question and market price is from
+The base model is Google's `google/gemma-4-26B-A4B-it`. Halo 1.3.0 supplies training and
+markdown-it-py renders this page. Teacher episodes came from `zai-org/GLM-5.4`. Every question and market price is from
 Polymarket. The RL and eval corpora hold 1,925 documents found through Tavily and 510 through
 Firecrawl; the teacher corpus also used GDELT. Trajectories here quote search snippets and short
 article excerpts with their source urls. Dataset revisions, source licenses, the checkpoint revision
@@ -170,6 +168,6 @@ Tavily, which is not a partner platform, supplied the other 1,925 corpus documen
 
 The trained model does not beat the base model on Brier score, and the blend's gain over the market is
 within about two standard errors. The blend weight was fitted on 66 validation questions. Every
-question is from Polymarket, over two months. This dashboard reads saved artifacts and runs no
+question is from Polymarket, over two months. This site shows saved artifacts and runs no
 inference or live search. General capability regressions and a no-search ablation were not measured.
 Public release, final review, public artifact links and the X post are owner actions.

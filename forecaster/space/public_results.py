@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import get_args
 
 from forecaster.schema import Trajectory, read_jsonl, write_jsonl
-from forecaster.space.app import APP_DIR, Role
+from forecaster.space.dashboard import APP_DIR, Role
 
 logger = logging.getLogger(__name__)
 

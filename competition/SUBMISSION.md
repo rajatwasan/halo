@@ -58,7 +58,7 @@ used GDELT. The owner's reused-work disclosure in builds_on is pending.
 The trained model does not beat the base model on Brier score. The blend's gain over the market is
 0.006 ± 0.003 on the test split and 0.0015 on validation, so it is not established. The blend weight
 was fitted on 66 validation questions, and every test question is from Polymarket. The checkpoint,
-datasets, writeup and post are not public yet, and the Space still shows synthetic fixtures.
+datasets, writeup and post are not public yet.
 
 ## Acknowledgment
 
