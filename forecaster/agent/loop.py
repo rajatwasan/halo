@@ -102,6 +102,8 @@ def run_episode(
     search: bool = True,
     max_tokens: int | None = None,
     final_nudge: bool = True,
+    thinking: bool = True,
+    max_tool_calls_per_turn: int | None = None,
 ) -> Trajectory:
     """Run one episode on ``q`` and return its trajectory; never raises on a model or endpoint failure.
 
@@ -112,6 +114,9 @@ def run_episode(
     ``max_tokens`` caps each turn's generation; without it a turn can run to the client's timeout.
     ``final_nudge=False`` plays the last turn as the RL environment does: no ``FINAL_TURN_PROMPT`` and tools still
     offered, so an agent still calling tools there ends ``max_turns``.
+    ``thinking=False`` asks the chat template for no thought channel, and ``max_tool_calls_per_turn`` keeps only
+    a turn's first calls, in the message and in what is run: the RL recipe's ``rollout_thinking: false`` and
+    ``max_tool_calls_per_turn``.
     """
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT if search else NO_SEARCH_SYSTEM_PROMPT},
@@ -122,6 +127,8 @@ def run_episode(
         request["max_tokens"] = max_tokens
     if search:
         request["tools"] = TOOLS
+    if not thinking:
+        request["chat_template_kwargs"] = {"enable_thinking": False}
     n_tool_calls = 0
     probability = None
     finish = "max_turns"
@@ -140,6 +147,8 @@ def run_episode(
             finish = "error"
             break
         assistant = _assistant_message(message)
+        if max_tool_calls_per_turn is not None and "tool_calls" in assistant:
+            assistant["tool_calls"] = assistant["tool_calls"][:max_tool_calls_per_turn]
         messages.append(assistant)
         tool_calls = assistant.get("tool_calls", [])
         if final or not tool_calls:

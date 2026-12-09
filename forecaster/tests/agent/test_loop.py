@@ -315,3 +315,33 @@ def test_without_the_final_nudge_the_last_turn_is_sent_as_the_rl_environment_sen
     last = client.requests[-1]
     assert "tool_choice" not in last and last["tools"] == TOOLS
     assert all(m["content"] != FINAL_TURN_PROMPT for m in last["messages"] if m["role"] == "user")
+
+
+@pytest.mark.parametrize("thinking", [True, False])
+def test_thinking_off_is_sent_to_the_chat_template_on_every_turn(fed, thinking):
+    q, index = fed
+    script = [turn(tool_calls=[tool_call("search", {"query": "fed"})]), turn("<probability>0.5</probability>")]
+    client = ScriptedClient(script)
+    run_episode(client, "m", q, index, 0, thinking=thinking)
+    assert len(client.requests) == 2
+    for request in client.requests:
+        assert request.get("chat_template_kwargs") == (None if thinking else {"enable_thinking": False})
+
+
+def test_calls_past_the_per_turn_cap_are_neither_run_nor_kept(fed):
+    q, index = fed
+    three = [tool_call("search", {"query": f"fed {i}"}, call_id=f"call_{i}") for i in range(3)]
+    client = ScriptedClient([turn(tool_calls=three), turn("<probability>0.5</probability>")])
+    traj = run_episode(client, "m", q, index, 0, max_tool_calls_per_turn=2)
+    assert traj.n_tool_calls == 2
+    assert [tc["id"] for tc in traj.messages[2]["tool_calls"]] == ["call_0", "call_1"]
+    assert [m["tool_call_id"] for m in traj.messages if m["role"] == "tool"] == ["call_0", "call_1"]
+    # The next request replays only the calls that got a result.
+    assert len(client.requests[1]["messages"][2]["tool_calls"]) == 2
+
+
+def test_without_a_cap_every_call_of_a_turn_is_run(fed):
+    q, index = fed
+    three = [tool_call("search", {"query": f"fed {i}"}, call_id=f"call_{i}") for i in range(3)]
+    client = ScriptedClient([turn(tool_calls=three), turn("<probability>0.5</probability>")])
+    assert run_episode(client, "m", q, index, 0).n_tool_calls == 3

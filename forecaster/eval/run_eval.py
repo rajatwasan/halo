@@ -75,6 +75,8 @@ def main(
     client=None,
     max_tokens: int | None = 4096,
     final_nudge: bool = True,
+    thinking: bool = True,
+    max_tool_calls_per_turn: int | None = None,
 ) -> dict:
     """Run and score every question for every seed; returns the summary it writes to ``summary.json``.
 
@@ -104,6 +106,8 @@ def main(
                         search=search,
                         max_tokens=max_tokens,
                         final_nudge=final_nudge,
+                        thinking=thinking,
+                        max_tool_calls_per_turn=max_tool_calls_per_turn,
                     ),
                     qs,
                 )
@@ -123,6 +127,8 @@ def main(
             "temperature": temperature,
             "max_tokens": max_tokens,
             "final_nudge": final_nudge,
+            "thinking": thinking,
+            "max_tool_calls_per_turn": max_tool_calls_per_turn,
         },
         "n_questions": len(qs),
         "n_empty_corpus": sum(1 for q in qs if len(indexes[q.id]) == 0),
@@ -152,6 +158,18 @@ def cli(argv: list[str] | None = None) -> dict:
         dest="final_nudge",
         action="store_false",
         help="Play the last turn as the RL environment does: no final-answer prompt, tools still offered.",
+    )
+    parser.add_argument(
+        "--no-thinking",
+        dest="thinking",
+        action="store_false",
+        help="Ask the chat template for no thought channel, as the RL recipe's rollout_thinking: false does.",
+    )
+    parser.add_argument(
+        "--max-tool-calls-per-turn",
+        type=int,
+        default=None,
+        help="Keep only a turn's first calls, as the RL recipe's max_tool_calls_per_turn does; default: all.",
     )
     parser.add_argument("--api-key-env", default=None, help="Env var holding the endpoint's API key, if it needs one.")
     args = parser.parse_args(argv)

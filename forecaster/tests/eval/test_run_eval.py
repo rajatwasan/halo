@@ -99,3 +99,22 @@ def test_cli_parses_eval_command(monkeypatch):
     assert captured["seeds"] == [0, 1, 2]
     assert captured["search"] is False
     assert captured["concurrency"] == 32
+    assert captured["thinking"] is True and captured["max_tool_calls_per_turn"] is None
+
+
+def test_rl_settings_reach_every_request_and_the_summary(tmp_path, client, monkeypatch):
+    captured = {}
+    monkeypatch.setattr(run_eval, "main", lambda **kw: captured.update(kw) or {})
+    run_eval.cli(
+        [
+            "--model", "m", "--base-url", "http://localhost:8000/v1", "--questions", QUESTIONS, "--corpus", CORPUS,
+            "--no-thinking", "--max-tool-calls-per-turn", "2", "--max-tokens", "2048", "--no-final-nudge",
+        ]
+    )  # fmt: skip
+    monkeypatch.undo()
+    summary = run_eval.main(**{**captured, "client": client, "out": str(tmp_path), "seeds": [0]})
+    assert summary["config"]["thinking"] is False and summary["config"]["max_tool_calls_per_turn"] == 2
+    assert summary["config"]["max_tokens"] == 2048 and summary["config"]["final_nudge"] is False
+    assert client.requests
+    for request in client.requests:
+        assert request["chat_template_kwargs"] == {"enable_thinking": False} and request["max_tokens"] == 2048
