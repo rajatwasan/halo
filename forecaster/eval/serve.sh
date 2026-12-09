@@ -24,7 +24,7 @@ cmd=(vllm serve "$MODEL"
   --reasoning-parser gemma4
   --chat-template "$REPO/jinja-templates/gemma4/gemma4-reasoning-effort.jinja")
 if [[ -n "${LORA_PATH:-}" ]]; then
-  cmd+=(--enable-lora --max-lora-rank "${MAX_LORA_RANK:-64}" --lora-modules "$SERVED_NAME=$LORA_PATH")
+  cmd+=(--enable-lora --max-lora-rank "${MAX_LORA_RANK:-128}" --lora-modules "$SERVED_NAME=$LORA_PATH")
 else
   cmd+=(--served-model-name "$SERVED_NAME")
 fi

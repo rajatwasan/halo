@@ -36,6 +36,8 @@ def test_serve_lora_adapter_under_its_own_name():
     argv = _dry_run(LORA_PATH="/ckpt/adapter", SERVED_NAME="gemma4-forecaster-sft", PORT="8100")
     assert "--enable-lora" in argv
     assert argv[argv.index("--lora-modules") + 1] == "gemma4-forecaster-sft=/ckpt/adapter"
+    # The published adapter stacks the SFT and RL factors, rank 64 each.
+    assert argv[argv.index("--max-lora-rank") + 1] == "128"
     assert argv[argv.index("--port") + 1] == "8100"
     assert "--served-model-name" not in argv
 
