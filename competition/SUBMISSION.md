@@ -30,19 +30,24 @@ between Oct 1 and Dec 1 2026. An unparsed answer scores as p=0.5.
 - The paired difference is 0.006 ± 0.012, so the two are equal within noise.
 - Market price alone: 0.2226. Trained model blended with it: 0.2164.
 
+Those two runs differ from each other and from RL in their settings. On the 66 validation questions,
+with both models under the RL settings, the base model scores 0.2590 and gives no parsed answer in
+25.3% of runs; the trained model scores 0.2783 and always answers.
+
 The test split was corrected on Dec 7. Markets that resolved early while their scheduled end lay
 past Dec 1 were dropped, which took the split from 180 to 137 questions, and the prompt now shows
 the scheduled close date. All numbers above are on the corrected split.
 
 ## How to reproduce
 
-The manifest's finetune.eval_command scores an already served model:
+The manifest's finetune.eval_command fetches the data, serves a model and scores it:
 
 ```bash
-python3 -m forecaster.eval.run_eval --model "$SERVED_NAME" --base-url http://localhost:8000/v1 --questions "$QUESTIONS" --corpus "$CORPUS" --seeds 0 1 2 --out /tmp/forecaster-results
+DATA_REPO="$DATA_REPO" bash forecaster/eval/reproduce.sh
 ```
 
-Add `--no-final-nudge` for the trained model. `python3 -m forecaster.eval.blend` scores the blend
+Add `--no-final-nudge` for the trained model on test, and
+`--no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048` for the RL settings. `python3 -m forecaster.eval.blend` scores the blend
 from that run's output directory. Training ran on HuggingFace Jobs, one H200 for SFT and two for RL,
 with the manifest's finetune.command. The final run.command and a clean-checkout rerun are pending.
 
@@ -55,7 +60,8 @@ used GDELT. The owner's reused-work disclosure in builds_on is pending.
 
 ## Limits
 
-The trained model does not beat the base model on Brier score. The blend's gain over the market is
+The trained model does not beat the base model on Brier score, on test or on validation under the
+RL settings. The date filter reads publication dates, so some documents carry later text. The blend's gain over the market is
 0.006 ± 0.003 on the test split and 0.0015 on validation, so it is not established. The blend weight
 was fitted on 66 validation questions, and every test question is from Polymarket. The checkpoint,
 datasets, writeup and post are not public yet.

@@ -58,6 +58,29 @@ The trained model does not beat the base model: the paired difference is 0.006 Â
 training changed is reliability. During RL the share of episodes cut off before an answer fell from
 22% to 0%, and the trained model answers without the extra prompt the base model needs.
 
+These two rows were not run under identical settings, and neither matches RL exactly. The eval left
+thinking on and allowed 4,096 tokens a turn and any number of tool calls; RL ran with thinking off,
+2,048 tokens and two tool calls a turn. The base model also got a final-answer prompt that the trained
+model did not.
+
+### Validation under the RL settings
+
+Both models were then scored on the 66 validation questions with thinking off, 2,048 tokens a turn,
+two tool calls a turn and no final-answer prompt, three seeds each.
+
+| Forecast | Strict Brier | Three seeds averaged | Runs with no parsed answer |
+| --- | --- | --- | --- |
+| Base model | 0.2590 | 0.2610 | 25.3% |
+| Trained model | 0.2783 | 0.2697 | 0.0% |
+| Market price alone | | 0.2189 | |
+| Always 0.5 | | 0.2500 | |
+
+The trained model answered all 198 runs. The base model was still searching when its turns ran out
+in 47 of 198 and gave an unparsable answer in 3 more. Accuracy did not improve: trained minus base on
+the seed average is 0.009, with a 95% bootstrap interval of -0.030 to 0.050. Both models score worse
+than a constant 0.5 on this split, and the trained model's mean forecast is 0.30 where 47% of the
+questions resolved yes. The test split was not scored under these settings.
+
 The blend scores 0.006 Â± 0.003 better than the market on the test split. On the 66 validation
 questions the gain was 0.0015, and the trained model alone scored 0.264 there against 0.219 for the
 market. The blend result is therefore suggestive, not established.
@@ -87,15 +110,17 @@ It reads the exported runs under `results/` and the ledger under `fresh/`; `--re
 point it at other artifacts. The page fetches trajectory files, so open it through a web server and
 not as a file. Keep credentials out of artifacts.
 
-WS4's evaluation command, with an existing OpenAI-compatible model server, is:
+One command scores a model in the `halo:vllm-0.32.0` image. It fetches the questions and corpus,
+serves the model, runs three seeds and stops the server:
 
 ```bash
-python3 -m forecaster.eval.run_eval --model "$SERVED_NAME" --base-url http://localhost:8000/v1 --questions "$QUESTIONS" --corpus "$CORPUS" --seeds 0 1 2 --out /tmp/forecaster-results
+DATA_REPO="$DATA_REPO" bash forecaster/eval/reproduce.sh
 ```
 
-The server is launched separately with `bash forecaster/eval/serve.sh` in the documented vLLM image.
-Run it for base and trained models on identical questions, corpora and seeds, with `--no-final-nudge`
-for the trained model. Then score the blend and export a run into this Space:
+`MODEL`, `LORA_PATH` and `SERVED_NAME` choose the model and `SPLIT` the split; arguments go to the
+eval. The test table used no arguments for the base model and `--no-final-nudge` for the trained one.
+The validation table used `--no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048`
+for both. Then score the blend and export a run into this Space:
 
 ```bash
 python3 -m forecaster.eval.blend --run-dir "$RUN" --questions "$QUESTIONS" --fit-run-dir "$VAL_RUN" --fit-questions "$VAL_QUESTIONS"
@@ -119,7 +144,7 @@ fresh/*.json
 ```
 
 Fresh JSON files contain a forecast record or list of records with `question_id`, `model`,
-`probability` and optional binary `outcome`. WS4's ledger is also accepted; its original rows have no
+`probability` and optional binary `outcome`. The live forecaster's ledger is also accepted; its original rows have no
 outcome. Keep a forecast in one input file to avoid counting it twice. Nested raw `market.json`
 snapshots are not interpreted as forecast records. Traces retain messages, reasoning and tool calls.
 An exported run carries its role in `config.role`. Without one, roles use the base Hub ID and the
@@ -127,10 +152,8 @@ An exported run carries its role in `config.role`. Without one, roles use the ba
 
 ### Private Space deployment
 
-Stage `app.py`, `requirements.txt`, `README.md`, `fixtures/` and `results/` from this directory at the Space root.
-Also include `forecaster/__init__.py`, `forecaster/schema.py` and `forecaster/metrics.py` under
-`forecaster/` so the app imports the shared contract. The deployment helper stages exactly these
-files and refuses an existing public Space:
+The deployment helper builds the site, stages it with this file and refuses an existing public
+Space:
 
 ```bash
 python3 -m forecaster.space.deploy --repo-id "$HF_USER/agentic-forecaster"
@@ -165,6 +188,13 @@ and the owner's reused-work disclosure remain to be supplied.
 Tavily, which is not a partner platform, supplied the other 1,925 corpus documents.
 
 ## Limits
+
+The date filter works on a document's publication date, not on its text. A manual check of the test
+corpus found text from after the forecast date in roughly 5 to 8% of documents, mostly sidebars and
+related-story links on pages published earlier, and the same in two train documents that three SFT
+episodes read. Most train documents were not checked by hand. Both models search the same corpus, so
+this affects the absolute scores more than the comparison. Of the test questions, 25 of 137 have a
+forecast date before the last train question resolved, and 36 of 66 on validation.
 
 The trained model does not beat the base model on Brier score, and the blend's gain over the market is
 within about two standard errors. The blend weight was fitted on 66 validation questions. Every
