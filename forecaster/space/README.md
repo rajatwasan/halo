@@ -45,23 +45,33 @@ the forecast date, 15% model and 85% market. The weight was fitted on the valida
 ## Results
 
 Strict Brier score on 137 test questions, mean of three seeds. Strict means a run with no parsed
-answer scores as p=0.5. Lower is better.
+answer scores as p=0.5. Lower is better. Both models ran under the settings RL trained with:
+thinking off, 2,048 tokens a turn, two tool calls a turn and no final-answer prompt.
 
-| Forecast | Strict Brier | Runs with no parsed answer |
-| --- | --- | --- |
-| Base model, with a final-answer prompt | 0.2351 | 8.5% |
-| Trained model, without that prompt | 0.2414 | 1.7% |
-| Market price alone | 0.2226 | |
-| Trained model, three seeds averaged, blended with the market | 0.2164 | |
+| Forecast | Strict Brier | Three seeds averaged | Runs with no parsed answer |
+| --- | --- | --- | --- |
+| Base model | 0.2363 | 0.2292 | 14.8% |
+| Trained model | 0.2306 | 0.2223 | 0.0% |
+| Base model, no search | 0.2606 | 0.2584 | 0.0% |
+| Trained model, no search | 0.2589 | 0.2496 | 0.0% |
+| Market price alone | | 0.2226 | |
 
-The trained model does not beat the base model: the paired difference is 0.006 ± 0.012. What
-training changed is reliability. During RL the share of episodes cut off before an answer fell from
-22% to 0%, and the trained model answers without the extra prompt the base model needs.
+The trained model scores 0.006 better than the base model, which is within noise: the paired
+difference has a standard error of 0.011, and on the seed average the 95% bootstrap interval runs
+from -0.028 to 0.015. On validation the sign is the other way. What training changed is
+reliability. The trained model answered all 411 runs; the base model was still searching when its
+turns ran out in 49 and gave an unparsable answer in 12. During RL the share of episodes cut off
+before an answer fell from 22% to 0%.
 
-These two rows were not run under identical settings, and neither matches RL exactly. The eval left
-thinking on and allowed 4,096 tokens a turn and any number of tool calls; RL ran with thinking off,
-2,048 tokens and two tool calls a turn. The base model also got a final-answer prompt that the trained
-model did not.
+Search helps both models by about 0.03. Averaged over three seeds, the trained model matches the
+market price without seeing it.
+
+### First test runs, under other settings
+
+The first test runs left thinking on and allowed 4,096 tokens a turn and any number of tool calls,
+and the base model got a final-answer prompt that the trained model did not. There the base model
+scored 0.2351 with 8.5% of runs unanswered, and the trained model 0.2414 with 1.7%. The Results,
+Reliability and Trajectories tabs and the blend below come from these runs.
 
 ### Validation under the RL settings
 
@@ -79,7 +89,7 @@ The trained model answered all 198 runs. The base model was still searching when
 in 47 of 198 and gave an unparsable answer in 3 more. Accuracy did not improve: trained minus base on
 the seed average is 0.009, with a 95% bootstrap interval of -0.030 to 0.050. Both models score worse
 than a constant 0.5 on this split, and the trained model's mean forecast is 0.30 where 47% of the
-questions resolved yes. The test split was not scored under these settings.
+questions resolved yes.
 
 The blend scores 0.006 ± 0.003 better than the market on the test split. On the 66 validation
 questions the gain was 0.0015, and the trained model alone scored 0.264 there against 0.219 for the
@@ -118,9 +128,10 @@ DATA_REPO="$DATA_REPO" bash forecaster/eval/reproduce.sh
 ```
 
 `MODEL`, `LORA_PATH` and `SERVED_NAME` choose the model and `SPLIT` the split; arguments go to the
-eval. The test table used no arguments for the base model and `--no-final-nudge` for the trained one.
-The validation table used `--no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048`
-for both. Then score the blend and export a run into this Space:
+eval. The first test runs used no arguments for the base model and `--no-final-nudge` for the trained one.
+The tables under the RL settings used
+`--no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048` for both models, with
+`--no-search` for the no-search rows. Then score the blend and export a run into this Space:
 
 ```bash
 python3 -m forecaster.eval.blend --run-dir "$RUN" --questions "$QUESTIONS" --fit-run-dir "$VAL_RUN" --fit-questions "$VAL_QUESTIONS"
@@ -189,15 +200,17 @@ Tavily, which is not a partner platform, supplied the other 1,925 corpus documen
 
 ## Limits
 
-The date filter works on a document's publication date, not on its text. A manual check of the test
-corpus found text from after the forecast date in roughly 5 to 8% of documents, mostly sidebars and
-related-story links on pages published earlier, and the same in two train documents that three SFT
+The date filter works on a document's publication date, not on its text. A search for dates finds
+one on or after the forecast date in about 15% of test documents and 10% of training documents;
+some are scheduled events and some are text added to the page later. A manual check of the test
+corpus found text about later events in roughly 5 to 8% of documents, mostly sidebars and
+related-story links, and the same in two train documents that three SFT
 episodes read. Most train documents were not checked by hand. Both models search the same corpus, so
 this affects the absolute scores more than the comparison. Of the test questions, 25 of 137 have a
 forecast date before the last train question resolved, and 36 of 66 on validation.
 
-The trained model does not beat the base model on Brier score, and the blend's gain over the market is
+The trained model's edge over the base model on test is within noise and reverses on validation, and the blend's gain over the market is
 within about two standard errors. The blend weight was fitted on 66 validation questions. Every
 question is from Polymarket, over two months. This site shows saved artifacts and runs no
-inference or live search. General capability regressions and a no-search ablation were not measured.
+inference or live search. General capability regressions were not measured.
 Public release, final review, public artifact links and the X post are owner actions.

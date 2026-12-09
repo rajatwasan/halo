@@ -34,7 +34,7 @@ partner_tracks: [firecrawl, white-circle, nebius, openrouter]
 title: "Search-using binary forecasting with date-bounded evidence"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "A search-using forecaster for binary prediction-market questions over date-bounded cached news. Gemma 4 26B-A4B is trained with teacher-trajectory SFT, then multi-turn environmental GRPO with a Brier reward. The trained model answers 98% of questions without a final-answer prompt (base: 91% with one) but its Brier score matches the base model within noise. Its seed-averaged forecast blended with the market price scores 0.216 against 0.223 for the market alone."
+description: "A search-using forecaster for binary prediction-market questions over date-bounded cached news. Gemma 4 26B-A4B is trained with teacher-trajectory SFT, then multi-turn environmental GRPO with a Brier reward. Under the RL settings the trained model answers every test question where the base model leaves 15% unanswered, and its Brier score matches the base model within noise. Its three-seed average scores 0.222, level with the market price at 0.223, which it does not see."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -70,24 +70,29 @@ run:
 result:
   metric: "Brier score (lower is better)"        # what you measured, for example "tokens per second per GPU" or "task success"
   unit: "mean squared probability error"
-  baseline: 0.2351    # headline number WITHOUT your change (base commit, or the base model)
-  value: 0.2414       # the same WITH it
+  baseline: 0.2363    # headline number WITHOUT your change (base commit, or the base model)
+  value: 0.2306       # the same WITH it
   repeats: 3     # how many times you measured each side. At least 3.
   seed: 0
-  conditions: "Strict Brier (an unparsed answer scores as p=0.5), mean of seeds 0, 1, 2 on 137 Polymarket test questions resolved Oct 1 to Dec 1 2026, six turns at most, temperature 0.7, 4,096 tokens a turn, search over the cached corpus. Base model with the final-answer prompt; trained model without it. Neither run matches RL, which had thinking off, 2,048 tokens and two tool calls a turn; the last three points are validation runs under those settings. Seed std: base 0.008, trained 0.012. Paired difference trained minus base: 0.006 +/- 0.012."    # anything else that fixes the measurement: batch size, context length, sampling settings
+  conditions: "Strict Brier (an unparsed answer scores as p=0.5), mean of seeds 0, 1, 2 on 137 Polymarket test questions resolved Oct 1 to Dec 1 2026, six turns at most, temperature 0.7, search over the cached corpus. Both models under the RL settings: thinking off, 2,048 tokens and two tool calls a turn, no final-answer prompt. Seed std: base 0.005, trained 0.008. Paired difference trained minus base: -0.006 +/- 0.011. Points marked first runs used thinking on, 4,096 tokens, uncapped tool calls and a final-answer prompt for the base model only."    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
   points:
-    - {label: "valid answers only: base vs trained", baseline: 0.2337, value: 0.2413}
-    - {label: "share of runs with no parsed answer: base vs trained", baseline: 0.085, value: 0.017}
-    - {label: "three seeds averaged per question: base vs trained", baseline: 0.2242, value: 0.2334}
-    - {label: "market price alone vs trained seed average blended 15/85 with it (weight fitted on validation)", baseline: 0.2226, value: 0.2164}
-    - {label: "validation, 66 questions: market price alone vs trained seed average", baseline: 0.2189, value: 0.2643}
-    - {label: "validation under the RL settings, strict Brier: base vs trained", baseline: 0.2590, value: 0.2783}
-    - {label: "validation under the RL settings, three seeds averaged: base vs trained", baseline: 0.2610, value: 0.2697}
-    - {label: "validation under the RL settings, share of runs with no parsed answer: base vs trained", baseline: 0.253, value: 0.0}
+    - {label: "valid answers only: base vs trained", baseline: 0.2341, value: 0.2306}
+    - {label: "share of runs with no parsed answer: base vs trained", baseline: 0.148, value: 0.0}
+    - {label: "three seeds averaged per question: base vs trained", baseline: 0.2292, value: 0.2223}
+    - {label: "no search: base vs trained", baseline: 0.2606, value: 0.2589}
+    - {label: "market price alone vs trained three-seed average", baseline: 0.2226, value: 0.2223}
+    - {label: "market price alone vs base three-seed average blended 15/85 with it (weight fitted on base validation)", baseline: 0.2226, value: 0.2153}
+    - {label: "market price alone vs trained three-seed average blended 15/85 with it (weight fitted on trained validation)", baseline: 0.2226, value: 0.2147}
+    - {label: "validation, 66 questions, strict Brier: base vs trained", baseline: 0.2590, value: 0.2783}
+    - {label: "validation, three seeds averaged: base vs trained", baseline: 0.2610, value: 0.2697}
+    - {label: "validation, share of runs with no parsed answer: base vs trained", baseline: 0.253, value: 0.0}
+    - {label: "first runs, strict Brier: base vs trained", baseline: 0.2351, value: 0.2414}
+    - {label: "first runs, share of runs with no parsed answer: base vs trained", baseline: 0.085, value: 0.017}
+    - {label: "first runs: market price alone vs trained seed average blended 15/85 with it (weight fitted on validation)", baseline: 0.2226, value: 0.2164}
   # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
 
 # ------------------------------------------------------------------------------------------------------------
@@ -118,7 +123,7 @@ finetune:
   dataset: ""           # where your FULL training dataset is, on HuggingFace
   dataset_code: "forecaster/sft/build_sft.py"      # path of the code that generated it
   generated_with: ["Nebius Token Factory: zai-org/GLM-5.4"]    # models that generated the data, each as "<service>: <model>"
-  eval_command: "DATA_REPO=\"$DATA_REPO\" bash forecaster/eval/reproduce.sh"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_command: "DATA_REPO=\"$DATA_REPO\" bash forecaster/eval/reproduce.sh --no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
@@ -167,7 +172,7 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
 artifacts: []       # paths with logs, traces or profiles
 agents: [{name: "Codex", model: "GPT-6"}, {name: "Claude Code", model: "Claude Opus 5.5, Claude Fable 5.2"}]          # coding agents used: - {name: "Claude Code", model: "..."}
 notes: "Draft, not the final submission. The test split was corrected on Dec 7: questions that resolved early while their scheduled end lay past the Dec 1 horizon were dropped (180 to 137 test questions), and the prompt now shows the scheduled close date, not the resolution day. All numbers here are on the corrected split. The final forecast uses the market price at the forecast date as an input; the model prompt does not contain it. The RL and eval corpora hold 1,925 documents found through Tavily and 510 through Firecrawl; the teacher corpus also used GDELT. Checkpoint, datasets, writeup and post are not public yet."           # free form: anything else the judges should know
-limitations: "The trained model does not beat the base model on Brier score, on test or on validation under the RL settings (difference 0.009, 95% interval -0.030 to 0.050); its gain is in answering reliably without a final prompt. On that validation run both models score worse than a constant 0.5. The date filter reads publication dates, not text: a manual check found text from after the forecast date in roughly 5 to 8% of test documents and in two train documents. The blend gain over the market is 0.006 +/- 0.003 on 137 questions, and on validation it was 0.0015, so it is not established. The blend weight was fitted on 66 validation questions. All test questions are from Polymarket. run.command is empty: no clean-checkout rerun has been done, and finetune.eval_command needs DATA_REPO, the public dataset, which is not published yet."     # free form: where it does not help, what it costs, what you did not test
+limitations: "The trained model's edge over the base model on test (0.006) is within noise, and on validation under the same settings the base model is ahead by 0.009 (95% interval -0.030 to 0.050); the established gain is in answering reliably without a final prompt. On that validation run both models score worse than a constant 0.5. The date filter reads publication dates, not text: about 15% of test documents and 10% of training documents mention a date on or after the forecast date (51 of 347 and 201 of 1,939 by a date search; some are scheduled events, some are text added to the page later), and a manual check found text about later events in roughly 5 to 8% of test documents and in two train documents that three SFT episodes read. The blend's gain over the market does not come from training: under the RL settings the base model's blend scores 0.2153 and the trained model's 0.2147. The blend weight was fitted on 66 validation questions. All test questions are from Polymarket. run.command is empty: no clean-checkout rerun has been done, and finetune.eval_command needs DATA_REPO, the public dataset, which is not published yet."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

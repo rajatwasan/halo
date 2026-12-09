@@ -23,16 +23,17 @@ The model's prompt does not contain the market price.
 ## Result
 
 Strict Brier score, lower is better, mean of three seeds on 137 Polymarket test questions resolved
-between Oct 1 and Dec 1 2026. An unparsed answer scores as p=0.5.
+between Oct 1 and Dec 1 2026. An unparsed answer scores as p=0.5. Both models ran under the RL
+settings: thinking off, 2,048 tokens and two tool calls a turn, no final-answer prompt.
 
-- Base model, with a final-answer prompt: 0.2351. It gave no parsed answer in 8.5% of runs.
-- Trained model, without that prompt: 0.2414. It gave no parsed answer in 1.7% of runs.
-- The paired difference is 0.006 ± 0.012, so the two are equal within noise.
-- Market price alone: 0.2226. Trained model blended with it: 0.2164.
-
-Those two runs differ from each other and from RL in their settings. On the 66 validation questions,
-with both models under the RL settings, the base model scores 0.2590 and gives no parsed answer in
-25.3% of runs; the trained model scores 0.2783 and always answers.
+- Base model: 0.2363. It gave no parsed answer in 14.8% of runs.
+- Trained model: 0.2306. It answered in every run.
+- The paired difference is -0.006 ± 0.011, so the two are equal within noise.
+- Without search the base model scores 0.2606 and the trained model 0.2589.
+- Market price alone: 0.2226. Trained model, three seeds averaged: 0.2223.
+- Blended 15/85 with the market price, the base model scores 0.2153 and the trained model 0.2147,
+  so the blend's gain does not come from training.
+- On the 66 validation questions the base model scores 0.2590 and the trained model 0.2783.
 
 The test split was corrected on Dec 7. Markets that resolved early while their scheduled end lay
 past Dec 1 were dropped, which took the split from 180 to 137 questions, and the prompt now shows
@@ -46,9 +47,9 @@ The manifest's finetune.eval_command fetches the data, serves a model and scores
 DATA_REPO="$DATA_REPO" bash forecaster/eval/reproduce.sh
 ```
 
-Add `--no-final-nudge` for the trained model on test, and
-`--no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048` for the RL settings. `python3 -m forecaster.eval.blend` scores the blend
-from that run's output directory. Training ran on HuggingFace Jobs, one H200 for SFT and two for RL,
+Add `--no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048` for the RL
+settings, which the result above uses for both models. `python3 -m forecaster.eval.blend` scores
+the blend from that run's output directory. Training ran on HuggingFace Jobs, one H200 for SFT and two for RL,
 with the manifest's finetune.command. The final run.command and a clean-checkout rerun are pending.
 
 ## What it builds on
@@ -60,11 +61,11 @@ used GDELT. The owner's reused-work disclosure in builds_on is pending.
 
 ## Limits
 
-The trained model does not beat the base model on Brier score, on test or on validation under the
-RL settings. The date filter reads publication dates, so some documents carry later text. The blend's gain over the market is
-0.006 ± 0.003 on the test split and 0.0015 on validation, so it is not established. The blend weight
-was fitted on 66 validation questions, and every test question is from Polymarket. The checkpoint,
-datasets, writeup and post are not public yet.
+The trained model does not beat the base model on Brier score: it is 0.006 better on test and worse
+on validation, both within noise. The date filter reads publication dates, not text: about 15% of
+test documents and 10% of training documents mention a date on or after the forecast date. The
+blend weight was fitted on 66 validation questions, and every question is from Polymarket. The
+checkpoint, datasets, writeup and post are not public yet.
 
 ## Acknowledgment
 

@@ -47,9 +47,11 @@ the export refuses to run otherwise.
 - Each document's `text` is cut to 12,000 characters, the most the agent's `read` tool returns. The
   reported scores were measured with search over the uncut text, so a rerun on this copy can rank
   search results a little differently.
-- The date filter reads publication dates, not text. A manual check found text from after the
-  forecast date in roughly 5 to 8% of test documents, mostly sidebars and related-story links, and
-  in two train documents that three SFT episodes read.
+- The date filter reads publication dates, not text. A search for dates finds one on or after the
+  forecast date in about 15% of test documents and 10% of training documents; some are scheduled
+  events and some are text added to the page later. A manual check found text about later events in
+  roughly 5 to 8% of test documents, mostly sidebars and related-story links, and in two train
+  documents that three SFT episodes read.
 - Of the test questions, 25 of 137 have a forecast date before the last train question resolved; on
   validation it is 36 of 66.
 - Seven questions behind SFT episodes are in none of the three splits. They were in an earlier test

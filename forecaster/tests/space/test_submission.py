@@ -27,8 +27,9 @@ def test_submission_matches_organizer_template_fields_and_types():
     assert actual["track"] == "ft-gemma"
     assert actual["partner_tracks"] == ["firecrawl", "white-circle", "nebius", "openrouter"]
     assert actual["finetune"]["generated_with"] == ["Nebius Token Factory: zai-org/GLM-5.4"]
-    script = actual["finetune"]["eval_command"].split()[-1]
-    assert actual["finetune"]["eval_command"].split()[-2:] == ["bash", "forecaster/eval/reproduce.sh"]
+    _, interpreter, script, *flags = actual["finetune"]["eval_command"].split()
+    assert (interpreter, script) == ("bash", "forecaster/eval/reproduce.sh")
+    assert flags == ["--no-final-nudge", "--no-thinking", "--max-tool-calls-per-turn", "2", "--max-tokens", "2048"]
     assert "--seeds 0 1 2" in (ROOT / script).read_text()
     assert actual["result"]["repeats"] == 3
     for point in [actual["result"], *actual["result"]["points"]]:

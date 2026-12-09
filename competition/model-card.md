@@ -42,16 +42,18 @@ Circle leakage guard as a second term, thinking off, 2,048 tokens and two tool c
 
 ## Results
 
-Strict Brier score, lower is better; a run with no parsed answer scores as p=0.5. Three seeds.
+Strict Brier score, lower is better; a run with no parsed answer scores as p=0.5. Three seeds, both
+models under the RL settings.
 
 | Split and settings | Base | Trained | Runs with no parsed answer, base / trained |
 | --- | --- | --- | --- |
-| Test, 137 questions; base with a final-answer prompt, trained without | 0.2351 | 0.2414 | 8.5% / 1.7% |
-| Validation, 66 questions; both under the RL settings | 0.2590 | 0.2783 | 25.3% / 0.0% |
+| Test, 137 questions | 0.2363 | 0.2306 | 14.8% / 0.0% |
+| Test, no search | 0.2606 | 0.2589 | 0.0% / 0.0% |
+| Validation, 66 questions | 0.2590 | 0.2783 | 25.3% / 0.0% |
 
-Training did not improve forecast accuracy. It taught the model to finish with a parsed answer
+The difference in accuracy is within noise on both splits, with opposite signs. Training taught the model to finish with a parsed answer
 inside its turn budget without being prompted for one. The market price alone scores 0.2226 on test
-and 0.2189 on validation, better than either model.
+and 0.2189 on validation; the trained model's three-seed average scores 0.2223 and 0.2697.
 
 ## Limits
 
