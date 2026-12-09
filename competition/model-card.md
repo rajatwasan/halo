@@ -1,0 +1,61 @@
+---
+base_model: google/gemma-4-26B-A4B-it
+library_name: peft
+license: gemma
+tags:
+- forecasting
+- tool-use
+- lora
+- halo
+- halo-competition
+---
+
+# Gemma 4 26B-A4B forecaster (LoRA)
+
+A LoRA adapter that turns `google/gemma-4-26B-A4B-it` into a search-using forecaster for yes/no
+prediction-market questions, made for the White Circle Halo Competition (track `ft-gemma`). The
+agent searches and reads a date-bounded news corpus for at most six turns, then answers with
+`<probability>0.xx</probability>`.
+
+## What is in this repository
+
+One adapter of rank 128 over the attention projections of the language model. Training produced two
+rank-64 adapters: SFT on 280 teacher episodes, then environmental GRPO on top of the model with the
+SFT adapter merged in. This adapter stacks the factors of both, so it applies the same update as the
+two together and loads on the unmodified base model.
+
+## Use
+
+Serve it beside the base model with vLLM, with a LoRA rank limit of at least 128:
+
+```bash
+vllm serve google/gemma-4-26B-A4B-it --enable-lora --max-lora-rank 128 --lora-modules forecaster=<this repository> --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4
+```
+
+The code that runs the agent and scores it is in the competition fork under `forecaster/`.
+
+## Training
+
+Halo 1.3.0 on H200 GPUs. SFT: LoRA rank 64, alpha 128, three epochs. RL: multi-turn environmental
+GRPO, 100 steps of 32 episodes on 405 questions, reward one minus the Brier score with a White
+Circle leakage guard as a second term, thinking off, 2,048 tokens and two tool calls a turn.
+
+## Results
+
+Strict Brier score, lower is better; a run with no parsed answer scores as p=0.5. Three seeds.
+
+| Split and settings | Base | Trained | Runs with no parsed answer, base / trained |
+| --- | --- | --- | --- |
+| Test, 137 questions; base with a final-answer prompt, trained without | 0.2351 | 0.2414 | 8.5% / 1.7% |
+| Validation, 66 questions; both under the RL settings | 0.2590 | 0.2783 | 25.3% / 0.0% |
+
+Training did not improve forecast accuracy. It taught the model to finish with a parsed answer
+inside its turn budget without being prompted for one. The market price alone scores 0.2226 on test
+and 0.2189 on validation, better than either model.
+
+## Limits
+
+Every question is from Polymarket over a few months of 2026. The trained model is overconfident on
+validation, where both models score worse than a constant 0.5. Some corpus documents carry text from
+after the forecast date; the dataset card gives the numbers. General capability regressions were not
+measured.
