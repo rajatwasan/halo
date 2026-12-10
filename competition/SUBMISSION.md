@@ -30,6 +30,8 @@ settings: thinking off, 2,048 tokens and two tool calls a turn, no final-answer 
 - Trained model: 0.2306. It answered in every run.
 - The paired difference is -0.006 ± 0.011, so the two are equal within noise.
 - Without search the base model scores 0.2606 and the trained model 0.2589.
+- On the 96 test questions with no document that mentions a later date, the base model scores
+  0.2448 and the trained model 0.2513. On the other 41 they score 0.2165 and 0.1822.
 - Market price alone: 0.2226. Trained model, three seeds averaged: 0.2223.
 - Blended 15/85 with the market price, the base model scores 0.2153 and the trained model 0.2147,
   so the blend's gain does not come from training.
@@ -64,7 +66,19 @@ used GDELT. The owner's reused-work disclosure in builds_on is pending.
 The trained model does not beat the base model on Brier score: it is 0.006 better on test and worse
 on validation, both within noise. The date filter reads publication dates, not text: about 15% of
 test documents and 10% of training documents mention a date on or after the forecast date. The
-blend weight was fitted on 66 validation questions, and every question is from Polymarket. The
+trained model's edge on test comes from the 41 questions that have such a document: there it is
+0.034 better than the base model (95% interval 0.002 to 0.065), and on the other 96 it is 0.006
+worse (-0.021 to +0.037). It still answers every run on those 96, where the base model gave no
+parsed answer in 16.3% of runs.
+
+The White Circle reward term returned a verdict for 54% of the RL run's episodes, between 31% and
+91% a step. The API's rate limit refused the rest, and those episodes got the term's neutral
+score. A check of the 761 parsed test answers at one request a second had no refusals. It flagged
+5 of the trained model's 411 answers and 1 of the base model's 350, and most of the six cite
+events dated before the forecast date. None of the trained model's five is on a question with a
+later-dated document, so this check does not see what those documents add.
+
+The blend weight was fitted on 66 validation questions, and every question is from Polymarket. The
 checkpoint, datasets, writeup and post are not public yet.
 
 ## Acknowledgment
