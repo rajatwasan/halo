@@ -1,4 +1,4 @@
-"""Teacher trajectories to the Halo SFT dataset: the recall probe, calibration-filtered selection and the export.
+"""Teacher trajectories to the Halo SFT dataset: the recall probe, the selection and the export.
 
 Writes ``<out>/sft.jsonl`` (``messages`` + ``tools`` rows for ``conversation_field: messages`` and
 ``tools_field: tools``), ``selected_trajectories.jsonl`` (the same episodes as trajectories, for the evidence judge),
@@ -10,12 +10,14 @@ import json
 import logging
 import os
 from collections import Counter, defaultdict
+from datetime import date
 from pathlib import Path
 
 from huggingface_hub import HfApi
 
 from forecaster.agent.prompt import FINAL_TURN_PROMPT, TOOLS, render_question
 from forecaster.agent.tools import NO_RESULTS
+from forecaster.data.corpus.later_dates import has_later_date
 from forecaster.schema import Question, Trajectory, read_jsonl, write_jsonl
 
 logger = logging.getLogger(__name__)
@@ -44,8 +46,8 @@ Search-and-forecast episodes for supervised fine-tuning of Gemma 4 26B-A4B, made
 A teacher model ({teacher}) ran the forecaster's agent loop on train-split prediction-market questions (resolved before
 2026-09-01): it searched each question's date-bounded news corpus (no document published on or after the forecast
 date), read articles and answered with `<probability>0.xx</probability>`. Episodes were kept when the answer parsed,
-got at least one search or read result, called at most {max_calls_per_turn} tools per turn and scored a Brier score of at most {max_brier}, the best one per question, with YES and NO
-outcomes balanced to within 10%. Questions the teacher answered correctly without search, far from the market price,
+got at least one search or read result and called at most {max_calls_per_turn} tools per turn. {selection}, with YES
+and NO outcomes balanced to within 10%. Questions the teacher answered correctly without search, far from the market price,
 were dropped as likely memorized.
 
 - `sft.jsonl`: Halo SFT rows, `messages` (OpenAI tool-call shape, the teacher's hidden reasoning removed) and `tools`
@@ -123,30 +125,64 @@ def _rank(t: Trajectory) -> tuple[float, int]:
     return t.brier, t.seed
 
 
+def _first_rolled(t: Trajectory) -> tuple[int, str]:
+    return t.seed, t.question_id
+
+
+def saw_later_date(t: Trajectory, forecast_date: date, fetched: date) -> bool:
+    """Whether any tool result of the episode names a date after ``forecast_date``, up to ``fetched``."""
+    return any(m["role"] == "tool" and has_later_date(m["content"], forecast_date, fetched) for m in t.messages)
+
+
 def select(
-    trajs: list[Trajectory], max_brier: float = 0.15, per_question: int = 1, max_calls_per_turn: int | None = 2
+    trajs: list[Trajectory],
+    max_brier: float | None = 0.15,
+    per_question: int = 1,
+    max_calls_per_turn: int | None = 2,
+    market: dict[str, float] | None = None,
+    max_market_gap: float | None = None,
 ) -> list[Trajectory]:
-    """Valid answers backed by at least one successful tool result, with JSON-object call arguments, Brier at most
-    ``max_brier`` and no turn calling more than ``max_calls_per_turn`` tools (the RL environment's ``max_tool_calls_per_turn``: it drops the extras; ``None``
-    for no cap); the ``per_question`` best of each question; then the majority outcome cut to its best-scored trajectories until YES and NO counts differ
-    by at most 10% of the total. Order: by question id, then Brier."""
+    """Valid answers backed by at least one successful tool result, with JSON-object call arguments and no turn
+    calling more than ``max_calls_per_turn`` tools (the RL environment's ``max_tool_calls_per_turn``: it drops the
+    extras; ``None`` for no cap); ``per_question`` of each question; then the majority outcome cut until YES and NO
+    counts differ by at most 10% of the total. Order: by question id.
+
+    ``max_brier`` keeps answers scoring at most that and prefers the best-scored, which reads the outcome: the
+    kept answers are surer than the teacher was right to be. ``None`` scores no answer: they are kept in seed
+    order, and ``max_market_gap`` then keeps those within that distance of the market price in ``market``, dropping
+    a question the mapping has no price for.
+    """
+    if max_market_gap is not None and market is None:
+        raise ValueError("max_market_gap needs the market prices: pass market, the price of each question id.")
+    rank = _rank if max_brier is not None else _first_rolled
     by_question: dict[str, list[Trajectory]] = defaultdict(list)
     for t in trajs:
-        if (
-            t.finish == "answer"
-            and t.brier is not None
-            and t.brier <= max_brier
-            and _is_trainable(t, max_calls_per_turn)
-        ):
-            by_question[t.question_id].append(t)
-    kept = [t for qid in sorted(by_question) for t in sorted(by_question[qid], key=_rank)[:per_question]]
+        if t.finish != "answer" or t.brier is None or not _is_trainable(t, max_calls_per_turn):
+            continue
+        if max_brier is not None and t.brier > max_brier:
+            continue
+        if max_market_gap is not None:
+            price = market.get(t.question_id)
+            if price is None or abs(t.probability - price) > max_market_gap:
+                continue
+        by_question[t.question_id].append(t)
+    kept = [t for qid in sorted(by_question) for t in sorted(by_question[qid], key=rank)[:per_question]]
 
-    yes = sorted((t for t in kept if t.outcome == 1), key=_rank)
-    no = sorted((t for t in kept if t.outcome == 0), key=_rank)
+    yes = sorted((t for t in kept if t.outcome == 1), key=rank)
+    no = sorted((t for t in kept if t.outcome == 0), key=rank)
     minority, majority = sorted((yes, no), key=len)
     # The largest majority m with m - n <= 0.1 (m + n), i.e. 9m <= 11n.
     keep = {id(t) for t in minority + majority[: 11 * len(minority) // 9]}
     return [t for t in kept if id(t) in keep]
+
+
+def _selection_text(max_brier: float | None, max_market_gap: float | None, per_question: int) -> str:
+    if max_brier is not None:
+        return (
+            f"Those scoring a Brier score of at most {max_brier} were kept, the {per_question} best of each question"
+        )
+    gap = "" if max_market_gap is None else f" within {max_market_gap} of the market price at the forecast date"
+    return f"Up to {per_question} of each question{gap} were kept, whatever they scored"
 
 
 def _sft_message(message: dict, last: bool) -> dict:
@@ -201,15 +237,18 @@ def main(
     out: str,
     probe: str | None = None,
     base_probe: str | None = None,
-    max_brier: float = 0.15,
+    max_brier: float | None = 0.15,
     per_question: int = 1,
     max_calls_per_turn: int | None = 2,
+    max_market_gap: float | None = None,
+    fetched: date | None = None,
     recall_outcome_margin: float = RECALL_OUTCOME_MARGIN,
     recall_market_gap: float = RECALL_MARKET_GAP,
     final_prompt: bool = False,
 ) -> dict:
     """Build the SFT dataset under ``out`` and return its stats. Raises on a trajectory whose question is not in
-    the train split: anything else in SFT is a leak into val, test or fresh."""
+    the train split: anything else in SFT is a leak into val, test or fresh. ``fetched``, the day the teacher's
+    corpus was fetched, drops every episode a tool result of which names a date after the forecast date."""
     qs = {q.id: q for q in read_jsonl(questions, Question)}
     trajs = [t for path in trajectories for t in read_jsonl(path, Trajectory)]
     leaked = sorted({t.question_id for t in trajs if t.question_id not in qs or qs[t.question_id].split != "train"})
@@ -229,7 +268,11 @@ def main(
             read_jsonl(base_probe, Trajectory), market, recall_outcome_margin, recall_market_gap
         )
 
-    kept = select([t for t in trajs if t.question_id not in recalled], max_brier, per_question, max_calls_per_turn)
+    pool = [t for t in trajs if t.question_id not in recalled]
+    if fetched is not None:
+        pool = [t for t in pool if not saw_later_date(t, qs[t.question_id].forecast_date, fetched)]
+    n_later_dated = sum(t.question_id not in recalled for t in trajs) - len(pool)
+    kept = select(pool, max_brier, per_question, max_calls_per_turn, market, max_market_gap)
     out_dir = Path(out)
     out_dir.mkdir(parents=True, exist_ok=True)
     excluded = sorted(rl_excluded(recalled, base_recalled))
@@ -238,7 +281,7 @@ def main(
         raise ValueError(
             f"The SFT build selected no trajectories of {len(trajs)} ({dict(Counter(t.finish for t in trajs))}): no "
             f"episode passed the filters, or only one outcome did, which the YES/NO balance cuts to nothing. Raise "
-            f"--max-brier or roll out more questions."
+            f"--max-brier or --max-market-gap, or roll out more questions."
         )
     rows = export_rows(kept, final_prompt=final_prompt, questions=qs)
     with open(out_dir / "sft.jsonl", "w", encoding="utf-8") as f:
@@ -259,6 +302,8 @@ def main(
         "mean_brier_selected": sum(t.brier for t in kept) / len(kept) if kept else None,
         "mean_tool_calls_selected": sum(t.n_tool_calls for t in kept) / len(kept) if kept else None,
         "max_brier": max_brier,
+        "max_market_gap": max_market_gap,
+        "saw_later_date": n_later_dated,
         "per_question": per_question,
         "max_calls_per_turn": max_calls_per_turn,
         "final_prompt": final_prompt,
@@ -275,7 +320,8 @@ def push_private(out_dir: str | Path, teacher: str) -> str:
         raise RuntimeError("Pushing needs the HF_TOKEN and HF_USER environment variables.")
     out_dir = Path(out_dir)
     stats = json.loads((out_dir / "stats.json").read_text(encoding="utf-8"))
-    card = CARD.format(teacher=teacher, **stats)
+    selection = _selection_text(stats["max_brier"], stats.get("max_market_gap"), stats["per_question"])
+    card = CARD.format(teacher=teacher, selection=selection, **stats)
     (out_dir / "README.md").write_text(card, encoding="utf-8")
     api = HfApi(token=token)
     repo_id = f"{owner}/{HUB_DATASET}"
@@ -299,7 +345,14 @@ def cli(argv: list[str] | None = None) -> dict:
     parser.add_argument("--out", required=True, help="Output directory.")
     parser.add_argument("--probe", help="The teacher's no-search recall-probe trajectories.")
     parser.add_argument("--base-probe", help="The base model's no-search recall-probe trajectories (for the RL pool).")
-    parser.add_argument("--max-brier", type=float, default=0.15)
+    parser.add_argument("--max-brier", type=float, default=0.15, help="Keep answers scoring at most this.")
+    parser.add_argument(
+        "--no-max-brier", dest="max_brier", action="store_const", const=None, help="Keep answers whatever they score."
+    )
+    parser.add_argument(
+        "--max-market-gap", type=float, help="With --no-max-brier: the widest gap to the market price."
+    )
+    parser.add_argument("--fetched", type=date.fromisoformat, help="The day the teacher's corpus was fetched.")
     parser.add_argument("--per-question", type=int, default=1)
     parser.add_argument("--max-calls-per-turn", type=int, default=2, help="The RL env's max_tool_calls_per_turn.")
     parser.add_argument("--recall-outcome-margin", type=float, default=RECALL_OUTCOME_MARGIN)

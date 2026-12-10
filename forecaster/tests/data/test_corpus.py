@@ -58,6 +58,16 @@ def test_doc_on_forecast_date_dropped(pipeline, offset):
     assert read_jsonl(output, Doc) == []
 
 
+def test_doc_naming_a_later_date_dropped(pipeline):
+    question, source, output, provider, auditor = pipeline
+    day_after = (question.forecast_date + timedelta(days=1)).strftime("%B %d, %Y")
+    later = replace(article(question, doc_id="later"), text=f"The result came on {day_after}.")
+    provider.fetch.return_value = iter([later, article(question)])
+    build.main(str(source), str(output), "firecrawl")
+    assert read_jsonl(output, Doc) == [article(question)]
+    auditor.filter.assert_called_once_with(question, [article(question)])
+
+
 def test_audit_drops_outcome_mentions(pipeline):
     question, source, output, provider, auditor = pipeline
     provider.fetch.return_value = iter([article(question)])

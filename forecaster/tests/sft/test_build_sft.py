@@ -1,5 +1,6 @@
 import dataclasses
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import datasets
@@ -107,6 +108,23 @@ def test_select_drops_format_errors_and_high_brier():
     )
     assert _ids(select(trajs)) == ["a", "f"]
     assert _ids(select(trajs, max_brier=0.05)) == ["a"]
+
+
+def test_select_without_a_brier_cap_keeps_wrong_answers_and_prefers_none():
+    wrong, right = _traj("q", 1, 0.2, seed=0), _traj("q", 1, 0.95, seed=1)
+    trajs = [wrong, right, _traj("r", 0, 0.7, seed=0)]
+    assert select(trajs) == [], "the default cap drops both first-seed answers and the balance the rest"
+    kept = select(trajs, max_brier=None)
+    assert [(t.question_id, t.seed, t.probability) for t in kept] == [("q", 0, 0.2), ("r", 0, 0.7)]
+
+
+def test_select_by_market_gap_reads_the_price_not_the_outcome():
+    trajs = [_traj("near", 1, 0.3), _traj("far", 1, 0.9), _traj("unpriced", 1, 0.5), _traj("no", 0, 0.5)]
+    market = {"near": 0.4, "far": 0.4, "no": 0.45}
+    kept = select(trajs, max_brier=None, market=market, max_market_gap=0.15)
+    assert sorted(t.question_id for t in kept) == ["near", "no"]
+    with pytest.raises(ValueError, match="market"):
+        select(trajs, max_brier=None, max_market_gap=0.15)
 
 
 def test_select_balances_yes_no_within_10pct():
@@ -319,6 +337,29 @@ def test_main_builds_dataset_from_train_only(questions, tmp_path):
         build_sft.main(
             questions=str(tmp_path / "q.jsonl"), trajectories=[str(tmp_path / "t.jsonl")], out=str(tmp_path / "o2")
         )
+
+
+def test_main_drops_episodes_that_saw_a_later_date(questions, tmp_path):
+    train = next(q for q in questions if q.split == "train")  # outcome 0
+    yes = dataclasses.replace(train, id="pm-001-yes", outcome=1)
+    write_jsonl(tmp_path / "q.jsonl", [*questions, yes])
+    seen = _episode(train, p=0.1)
+    day_after = train.forecast_date + timedelta(days=1)
+    seen.messages[3]["content"] = f"Fed holds\n\nThe decision of {day_after.isoformat()} was a hold."
+    clean = _episode(train, p=0.3)
+    clean.seed = 1
+    write_jsonl(tmp_path / "t.jsonl", [seen, clean, _episode(yes, p=0.9)])
+    kwargs = {"questions": str(tmp_path / "q.jsonl"), "trajectories": [str(tmp_path / "t.jsonl")], "max_brier": None}
+
+    stats = build_sft.main(out=str(tmp_path / "a"), fetched=day_after + timedelta(days=30), **kwargs)
+    selected = read_jsonl(tmp_path / "a/selected_trajectories.jsonl", Trajectory)
+    assert [(t.question_id, t.probability) for t in selected] == [(train.id, 0.3), (yes.id, 0.9)]
+    assert stats["saw_later_date"] == 1
+
+    stats = build_sft.main(out=str(tmp_path / "b"), **kwargs)
+    selected = read_jsonl(tmp_path / "b/selected_trajectories.jsonl", Trajectory)
+    assert [(t.question_id, t.probability) for t in selected] == [(train.id, 0.1), (yes.id, 0.9)]
+    assert stats["saw_later_date"] == 0
 
 
 def test_main_drops_questions_the_teacher_recalls(questions, tmp_path):

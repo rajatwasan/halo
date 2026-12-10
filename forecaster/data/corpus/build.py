@@ -5,6 +5,7 @@ import json
 import logging
 from collections import Counter
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +14,7 @@ import requests
 from forecaster.data.corpus.audit import Auditor, QueryClient
 from forecaster.data.corpus.firecrawl import CreditBudgetExceeded, FirecrawlProvider
 from forecaster.data.corpus.gdelt import GdeltProvider
+from forecaster.data.corpus.later_dates import has_later_date
 from forecaster.data.corpus.tavily import TavilyProvider
 from forecaster.schema import Doc, Question, read_jsonl, write_jsonl
 
@@ -68,7 +70,7 @@ def _write_checkpoint(path, questions, docs, completed, provider, auditor, statu
     staging.replace(stats_path)
 
 
-def _eligible(doc, question, seen):
+def _eligible(doc, question, seen, fetched):
     return (
         doc.question_id == question.id
         and doc.published_date is not None
@@ -77,6 +79,7 @@ def _eligible(doc, question, seen):
         and doc.url.startswith(("https://", "http://"))
         and not _is_market_page(doc.url)
         and doc.url not in seen
+        and not has_later_date(f"{doc.title}\n{doc.text[:MAX_DOC_CHARS]}", question.forecast_date, fetched)
     )
 
 
@@ -93,7 +96,8 @@ def main(
 ) -> None:
     """Write audited JSONL and .stats.json; preserve partial output on budget exhaustion or failure.
 
-    A question whose queries, fetch or audit fail keeps no documents. The build raises once more than
+    A document whose text names a date after its question's forecast date, up to today, is dropped before the
+    audit. A question whose queries, fetch or audit fail keeps no documents. The build raises once more than
     max_errors questions have failed. resume continues an earlier output, retrying its failed questions.
     """
     if provider not in PROVIDERS:
@@ -115,6 +119,7 @@ def main(
         known = {q.id for q in questions}
         completed = set(json.loads(stats_path.read_text())["completed_ids"]) & known
         docs = [doc for doc in read_jsonl(path, Doc) if doc.question_id in completed]
+    fetched = datetime.now(UTC).date()
     status = "complete"
     collector = None
     auditor = None
@@ -133,7 +138,7 @@ def main(
                 candidates, seen = [], set()
                 try:
                     for doc in collector.fetch(question, queries, max_docs=max_docs):
-                        if _eligible(doc, question, seen):
+                        if _eligible(doc, question, seen, fetched):
                             candidates.append(replace(doc, text=doc.text[:MAX_DOC_CHARS]))
                             seen.add(doc.url)
                         if len(candidates) >= max_docs:
