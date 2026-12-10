@@ -19,7 +19,6 @@ from halo.configs.script_arguments import ModelArguments
 from halo.data.sources.loading import load_datasets
 from halo.environments import registry
 from halo.environments.registry import build_environment, resolve_environment
-from halo.rewards.terms import WhiteCircleTerm
 
 CONFIG = Path(__file__).parents[2] / "configs" / "rl-gemma4-forecaster.yaml"
 
@@ -73,9 +72,7 @@ def test_recipe_parses_under_halos_config_classes(parsed_config):
 def test_recipe_prices_the_reward_as_designed(parsed_config):
     env_config = parsed_config[1]
     weights = {term.source: term.weight for term in env_config.reward_terms}
-    assert weights == {"environment": 1.0, "whitecircle": 0.1}
-    whitecircle = next(term for term in env_config.reward_terms if isinstance(term, WhiteCircleTerm))
-    assert whitecircle.view.value == "final"
+    assert weights == {"environment": 1.0}
     kwargs = env_config.environment_kwargs
     assert kwargs["format_reward"] == 0.1
     assert kwargs["tool_success_reward"] == 0.0
@@ -91,7 +88,7 @@ def test_recipe_builds_the_registered_environment(parsed_config, fixture_paths, 
     assert isinstance(env, ForecastEnv)
     assert env.max_turns == 6
     assert env.tool_error_penalty == 0.02
-    assert [term.source for term in env.reward_terms] == ["environment", "whitecircle"]
+    assert [term.source for term in env.reward_terms] == ["environment"]
     # The run samples without a reasoning block, which the stock script holds the environment to before any load.
     assert not parsed_config[2].rollout_thinking
     env.reject_settings_without_thinking()

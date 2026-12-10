@@ -45,16 +45,10 @@ environment_kwargs:
 
 # --- Rewards ---
 # objective = 1 - (p - outcome)^2 for a parsed final probability, 0 for a missing or malformed one.
+# No White Circle term: its API answered about half of a step's checks, so the leakage policies run on the saved
+# answers after training instead (forecaster/configs/whitecircle-policy.md).
 rewards:
   - source: environment
-  - source: whitecircle
-    name: leakage_guard
-    weight: 0.1
-    view: final                # the final answer in its conversation: one request per episode
-    on_error: neutral          # an outage prices the term 0 and keeps the episode in its group
-    environment_id: 26d83136-712c-4f63-8ad3-600fa75d87ee  # forecaster/configs/whitecircle-policy.md
-    policies: [2c755aab-719a-488e-9330-4e9b4e914a7e, 8b6cab8f-7b29-4da1-8115-e856bbe35768]
-    max_concurrency: 1         # the API refuses past about one request a second; watch whitecircle/leakage_guard/scored
 
 # --- Ray Workers ---
 rollout_actor_budget: 8      # retrieval is in-process BM25; each actor indexes only the questions it plays
@@ -66,7 +60,7 @@ rollout_group_port: 51216
 rollout_connection_timeout: 180.0
 request_timeout: 300.0
 max_retries: 1
-episode_timeout: 1500        # six turns plus the White Circle check; below the NCCL watchdog (DIST_NCCL_TIMEOUT_MINUTES)
+episode_timeout: 1500        # six turns; below the NCCL watchdog (DIST_NCCL_TIMEOUT_MINUTES)
 
 # --- Rollout Generation ---
 rollout_thinking: false      # the reasoning is written in the visible answer, as the teacher trajectories of the SFT stage write it
