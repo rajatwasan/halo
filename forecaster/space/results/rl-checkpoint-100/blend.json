@@ -1,8 +1,8 @@
 {
   "n": 137,
-  "weight": 0.15,
-  "blend_brier": 0.21643049064324818,
-  "model_brier": 0.2334294809407948,
+  "weight": 0.25,
+  "blend_brier": 0.21356182989912814,
+  "model_brier": 0.22776524736415246,
   "market_brier": 0.2226081770072993,
-  "weight_fitted_on": "data/results/rl3/eval-12071709/eval-39cab07-12071709"
+  "weight_fitted_on": "data/results/filtered/eval-41a90de-12101708/eval-41a90de-12101708"
 }

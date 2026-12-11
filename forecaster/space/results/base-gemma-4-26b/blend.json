@@ -1,0 +1,8 @@
+{
+  "n": 137,
+  "weight": 0.1,
+  "blend_brier": 0.21834194491484185,
+  "model_brier": 0.22892652068126518,
+  "market_brier": 0.2226081770072993,
+  "weight_fitted_on": "data/results/filtered/eval-41a90de-12101703/google__gemma-4-26B-A4B-it"
+}

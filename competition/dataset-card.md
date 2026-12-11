@@ -22,23 +22,25 @@ Halo Competition (track `ft-gemma`). The model trained on them is a LoRA adapter
 | `questions/train.jsonl` | 405 | Resolved Polymarket yes/no markets, resolved before September 2026 |
 | `questions/val.jsonl` | 66 | Markets resolved in September 2026 |
 | `questions/test.jsonl` | 137 | Markets resolved from October 1 to December 1, 2026 |
-| `corpus/train.jsonl` | 1,939 | News documents for the train questions |
-| `corpus/val.jsonl` | 149 | News documents for the validation questions |
-| `corpus/test.jsonl` | 347 | News documents for the test questions |
-| `sft/sft.jsonl` | 280 | Teacher episodes used for supervised fine-tuning |
-| `sft/selected_trajectories.jsonl` | 280 | The same episodes with probability, outcome and Brier score |
+| `corpus/train.jsonl` | 1,738 | News documents for the train questions |
+| `corpus/val.jsonl` | 128 | News documents for the validation questions |
+| `corpus/test.jsonl` | 296 | News documents for the test questions |
+| `sft/sft.jsonl` | 433 | Teacher episodes used for supervised fine-tuning |
+| `sft/selected_trajectories.jsonl` | 433 | The same episodes with probability, outcome and Brier score |
 
 A question row has the market's title, resolution criteria, dates, outcome and the market price at
 the forecast date. A corpus row has `question_id`, `url`, `title`, `published_date`, `provider` and
-`text`. A document is offered to the agent only when its publication date is before the question's
-forecast date.
+`text`. A document is in a corpus only when its publication date is before the question's forecast
+date and its title and text name no date after it.
 
 ## How it was built
 
 Questions come from Polymarket and are split by resolution date; markets for one event stay in one
 split. Documents were found through Tavily, Firecrawl and GDELT. The SFT episodes were written by
-`zai-org/GLM-5.4` on Nebius Token Factory running the agent loop on train questions; an episode was
-kept when its answer parsed and scored a Brier of at most 0.2. RL trained on `questions/train.jsonl`
+`zai-org/GLM-5.4` on Nebius Token Factory running the agent loop on train questions. An episode was
+kept when its answer parsed, it was shown no document naming a later date and its answer was within
+0.25 of the market price, at most two episodes a question; its Brier score played no part. The 433
+episodes cover 256 questions. RL trained on `questions/train.jsonl`
 and `corpus/train.jsonl`. No SFT episode and no RL question is in the validation or test split, and
 the export refuses to run otherwise.
 
@@ -47,15 +49,14 @@ the export refuses to run otherwise.
 - Each document's `text` is cut to 12,000 characters, the most the agent's `read` tool returns. The
   reported scores were measured with search over the uncut text, so a rerun on this copy can rank
   search results a little differently.
-- The date filter reads publication dates, not text. A search for dates finds one on or after the
-  forecast date in about 15% of test documents and 10% of training documents; some are scheduled
-  events and some are text added to the page later. A manual check found text about later events in
-  roughly 5 to 8% of test documents, mostly sidebars and related-story links, and in two train
-  documents that three SFT episodes read.
+- The text filter looks for full dates, such as "March 3, 2026" or "2026-03-03", that fall after the
+  forecast date and no later than December 6, 2026, the day the documents were fetched. It dropped
+  201 of 1,939 train documents, 21 of 149 validation documents and 51 of 347 test documents. It does
+  not catch a later event described without a date. Before the filter, a manual check found text
+  about later events in roughly 5 to 8% of test documents, mostly sidebars and related-story links.
+- After the filter, 2 train, 5 validation and 4 test questions have no documents.
 - Of the test questions, 25 of 137 have a forecast date before the last train question resolved; on
   validation it is 36 of 66.
-- Seven questions behind SFT episodes are in none of the three splits. They were in an earlier test
-  split and were dropped from it on December 7.
 
 ## Rights
 

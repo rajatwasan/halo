@@ -29,18 +29,21 @@ The comparison is Brier score against the base model; market prices provide a re
 The agent searches a cached news corpus for each question, with at most six turns. Search returns
 up to eight documents and read returns at most 12,000 characters. Documents with missing dates or
 publication dates on or after the forecast date are excluded when building the corpus and retrieving
-from it. The prompt contains no outcome or market price.
+from it, and so is a document whose title or text names a full date after the forecast date. The
+prompt contains no outcome or market price.
 
-Training ran on Halo 1.3.0 in two stages. SFT used 280 teacher episodes from `zai-org/GLM-5.4`,
-kept when the answer parsed and scored a Brier of at most 0.2. Environmental GRPO then ran 100 steps
-of 32 episodes on 405 questions, with one minus the Brier score as the main reward and a White
-Circle policy that flags use of information from after the forecast date as a reward term.
+Training ran on Halo 1.3.0 in two stages. SFT used 433 teacher episodes from `zai-org/GLM-5.4` on
+256 questions. An episode was kept when its answer parsed, it was shown no later-dated document and
+its answer was within 0.25 of the market price; its Brier score played no part. Environmental GRPO
+then ran 100 steps of 32 episodes on 405 questions, with one minus the Brier score as the reward. A
+White Circle policy that flags use of information from after the forecast date checks the saved
+answers after training.
 
 Resolved Polymarket questions are split by resolution date: train before September 2026, validation
 in September, and test from October 1 through December 1. Duplicate events stay in one split.
 
 The final forecast averages three seeds of the trained model and mixes that with the market price at
-the forecast date, 15% model and 85% market. The weight was fitted on the validation split.
+the forecast date, 25% model and 75% market. The weight was fitted on the validation split.
 
 ## Results
 
@@ -50,28 +53,28 @@ thinking off, 2,048 tokens a turn, two tool calls a turn and no final-answer pro
 
 | Forecast | Strict Brier | Three seeds averaged | Runs with no parsed answer |
 | --- | --- | --- | --- |
-| Base model | 0.2363 | 0.2292 | 14.8% |
-| Trained model | 0.2306 | 0.2223 | 0.0% |
-| Base model, no search | 0.2606 | 0.2584 | 0.0% |
-| Trained model, no search | 0.2589 | 0.2496 | 0.0% |
+| Base model | 0.2394 | 0.2289 | 11.9% |
+| Trained model | 0.2348 | 0.2278 | 0.0% |
 | Market price alone | | 0.2226 | |
 
-The trained model scores 0.006 better than the base model, which is within noise: the paired
-difference has a standard error of 0.011, and on the seed average the 95% bootstrap interval runs
-from -0.028 to 0.015. On validation the sign is the other way. What training changed is
-reliability. The trained model answered all 411 runs; the base model was still searching when its
-turns ran out in 49 and gave an unparsable answer in 12. During RL the share of episodes cut off
-before an answer fell from 22% to 0%.
+The trained model scores 0.005 better than the base model, which is within noise: the paired
+difference has a standard error of 0.012 and a 95% bootstrap interval from -0.027 to 0.018. What
+training changed is reliability. The trained model answered all 411 runs; the base model was still
+searching when its turns ran out in 43 and gave an unparsable answer in 6. During RL the share of
+episodes with a parsed answer rose from 86% in the first 25 steps to 99% in the rest. A no-search
+run of the trained model was not made. The Results, Reliability and Trajectories tabs show these
+test runs.
 
-Search helps both models by about 0.03. Averaged over three seeds, the trained model matches the
-market price without seeing it.
+### The earlier model and later-dated documents
 
-### First test runs, under other settings
-
-The first test runs left thinking on and allowed 4,096 tokens a turn and any number of tool calls,
-and the base model got a final-answer prompt that the trained model did not. There the base model
-scored 0.2351 with 8.5% of runs unanswered, and the trained model 0.2414 with 1.7%. The Results,
-Reliability and Trajectories tabs and the blend below come from these runs.
+A first version of the model was trained before the corpus dropped documents that name a later
+date, on 280 SFT episodes picked for a Brier score of at most 0.2, with the White Circle policy as
+a second reward term. On the unfiltered test corpus it scored 0.2306 against 0.2363 for the base
+model. All of that edge came from the 41 test questions with a later-dated document, where it scored
+0.1822 against 0.2165; on the other 96 it scored 0.2513 against 0.2448. With those documents
+removed, the retrained model scores 0.2096 on the same 41 questions and the base model 0.2136, and
+on the other 96 they score 0.2455 and 0.2504. The retrained model is the one submitted, and every
+other number on this page is its own.
 
 ### Validation under the RL settings
 
@@ -80,20 +83,20 @@ two tool calls a turn and no final-answer prompt, three seeds each.
 
 | Forecast | Strict Brier | Three seeds averaged | Runs with no parsed answer |
 | --- | --- | --- | --- |
-| Base model | 0.2590 | 0.2610 | 25.3% |
-| Trained model | 0.2783 | 0.2697 | 0.0% |
+| Base model | 0.2705 | 0.2732 | 25.3% |
+| Trained model | 0.2648 | 0.2586 | 0.0% |
 | Market price alone | | 0.2189 | |
 | Always 0.5 | | 0.2500 | |
 
 The trained model answered all 198 runs. The base model was still searching when its turns ran out
-in 47 of 198 and gave an unparsable answer in 3 more. Accuracy did not improve: trained minus base on
-the seed average is 0.009, with a 95% bootstrap interval of -0.030 to 0.050. Both models score worse
-than a constant 0.5 on this split, and the trained model's mean forecast is 0.30 where 47% of the
-questions resolved yes.
+in 45 of 198 and gave an unparsable answer in 5 more. Accuracy did not improve beyond noise: trained
+minus base on strict Brier is -0.006, with a 95% bootstrap interval of -0.052 to 0.039. Both models
+score worse than a constant 0.5 on this split, and the trained model's mean forecast is 0.32 where
+47% of the questions resolved yes.
 
-The blend scores 0.006 ± 0.003 better than the market on the test split. On the 66 validation
-questions the gain was 0.0015, and the trained model alone scored 0.264 there against 0.219 for the
-market. The blend result is therefore suggestive, not established.
+The blend scores 0.009 ± 0.005 better than the market on the test split. On the 66 validation
+questions, where its weight was fitted, the gain is 0.004 ± 0.009. The blend result is therefore
+suggestive, not established.
 
 The test split was corrected on December 7. A market that resolves early usually resolves YES, and
 the first split kept such markets even when their scheduled end lay after December 1, while markets
@@ -128,10 +131,8 @@ DATA_REPO="$DATA_REPO" bash forecaster/eval/reproduce.sh
 ```
 
 `MODEL`, `LORA_PATH` and `SERVED_NAME` choose the model and `SPLIT` the split; arguments go to the
-eval. The first test runs used no arguments for the base model and `--no-final-nudge` for the trained one.
-The tables under the RL settings used
-`--no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048` for both models, with
-`--no-search` for the no-search rows. Then score the blend and export a run into this Space:
+eval. The tables used
+`--no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048` for both models. Then score the blend and export a run into this Space:
 
 ```bash
 python3 -m forecaster.eval.blend --run-dir "$RUN" --questions "$QUESTIONS" --fit-run-dir "$VAL_RUN" --fit-questions "$VAL_QUESTIONS"
@@ -181,7 +182,7 @@ python3 -m forecaster.space.deploy --stage-only /tmp/forecaster-space
 
 The base model is Google's `google/gemma-4-26B-A4B-it`. Halo 1.3.0 supplies training and
 markdown-it-py renders this page. Teacher episodes came from `zai-org/GLM-5.4`. Every question and market price is from
-Polymarket. The RL and eval corpora hold 1,925 documents found through Tavily and 510 through
+Polymarket. The RL and eval corpora hold 1,736 documents found through Tavily and 426 through
 Firecrawl; the teacher corpus also used GDELT. Trajectories here quote search snippets and short
 article excerpts with their source urls. Dataset revisions, source licenses, the checkpoint revision
 and the owner's reused-work disclosure remain to be supplied.
@@ -190,27 +191,27 @@ and the owner's reused-work disclosure remain to be supplied.
 
 | Platform | What ran there | How much |
 | --- | --- | --- |
-| Hugging Face | Jobs for SFT, RL and every eval on H200 GPUs; private datasets, checkpoints and this Space | Two RL runs of about 3.5 hours on two H200s each, two SFT runs and about ten evals; dollar total pending |
-| Firecrawl | Search for dated news documents, and the corpus of each live forecast | 510 of the 2,435 documents in the RL and eval corpora; credit total pending |
+| Hugging Face | Jobs for SFT, RL and every eval on H200 GPUs; private datasets, checkpoints and this Space | The submitted RL run took 3.8 hours on two H200s and its SFT run 28 minutes on one; earlier training runs and seventeen evals also ran there; dollar total pending |
+| Firecrawl | Search for dated news documents, and the corpus of each live forecast | 426 of the 2,162 documents in the RL and eval corpora; credit total pending |
 | Nebius Token Factory | Teacher episodes with `zai-org/GLM-5.4` and search-query generation | 842 teacher episodes; spend total pending |
 | OpenRouter | Evidence audits of teacher episodes | Usage total pending |
-| White Circle | Halo for all training, and a leakage-guard policy scored during RL | The guard scored 56% of RL episodes and flagged 4% of those; the rest hit the API rate limit and were priced neutral |
+| White Circle | Halo for all training, and a leakage policy checked on the saved test answers | 773 answers checked at one request a second: 1 of the trained model's 411 flagged and 3 of the base model's 362. As a reward term in the earlier RL run the policy got a verdict for 54% of episodes, so the submitted run does not use it |
 
-Tavily, which is not a partner platform, supplied the other 1,925 corpus documents.
+Tavily, which is not a partner platform, supplied the other 1,736 corpus documents.
 
 ## Limits
 
-The date filter works on a document's publication date, not on its text. A search for dates finds
-one on or after the forecast date in about 15% of test documents and 10% of training documents;
-some are scheduled events and some are text added to the page later. A manual check of the test
-corpus found text about later events in roughly 5 to 8% of documents, mostly sidebars and
-related-story links, and the same in two train documents that three SFT
-episodes read. Most train documents were not checked by hand. Both models search the same corpus, so
-this affects the absolute scores more than the comparison. Of the test questions, 25 of 137 have a
-forecast date before the last train question resolved, and 36 of 66 on validation.
+The text filter drops a document that names a full date after the forecast date: 51 of 347 test
+documents, 21 of 149 validation documents and 201 of 1,939 training documents. It does not catch a
+later event described without a date; before the filter, a manual check of the test corpus found
+text about later events in roughly 5 to 8% of documents, mostly sidebars and related-story links.
+The filter leaves 4 test, 5 validation and 2 train questions with no documents. Of the test
+questions, 25 of 137 have a forecast date before the last train question resolved, and 36 of 66 on
+validation.
 
-The trained model's edge over the base model on test is within noise and reverses on validation, and the blend's gain over the market is
-within about two standard errors. The blend weight was fitted on 66 validation questions. Every
-question is from Polymarket, over two months. This site shows saved artifacts and runs no
-inference or live search. General capability regressions were not measured.
+The trained model's edge over the base model is within noise on both splits, and the blend's gain
+over the market is within about two standard errors. On test the trained model's answers below 10%
+come true 21% of the time. The blend weight was fitted on 66 validation questions. Every question
+is from Polymarket, over two months. This site shows saved artifacts and runs no inference or live
+search. General capability regressions were not measured.
 Public release, final review, public artifact links and the X post are owner actions.
