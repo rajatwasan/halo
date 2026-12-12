@@ -13,7 +13,7 @@ tags:
 
 Questions, news corpora and training episodes for a search-using forecaster, made for the White Circle
 Halo Competition (track `ft-gemma`). The model trained on them is a LoRA adapter for
-`google/gemma-4-26B-A4B-it`.
+`google/gemma-4-26B-A4B-it`, [`rawace/gemma-4-26b-a4b-forecaster-lora`](https://huggingface.co/rawace/gemma-4-26b-a4b-forecaster-lora).
 
 ## Files
 
@@ -56,9 +56,9 @@ otherwise.
 
 ## Limits
 
-- Each document's `text` is cut to 12,000 characters, the most the agent's `read` tool returns. The
-  reported scores were measured with search over the uncut text, so a rerun on this copy can rank
-  search results a little differently.
+- Each document's `text` is cut to 12,000 characters, the most the agent's `read` tool returns, so
+  search can rank results a little differently than on the uncut text. Two of the four reported
+  test runs used this copy and two the uncut text; the scores of the two kinds overlap.
 - The text filter looks for full dates, such as "March 3, 2026" or "2026-03-03", that fall after the
   forecast date and no later than December 6, 2026, the day the documents were fetched. It dropped
   201 of 1,939 train documents, 21 of 149 validation documents and 51 of 347 test documents. It does

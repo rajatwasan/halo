@@ -34,7 +34,7 @@ partner_tracks: [firecrawl, white-circle, nebius, openrouter]
 title: "Search-using binary forecasting with date-bounded evidence"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "A search-using forecaster for binary prediction-market questions over date-bounded cached news. Gemma 4 26B-A4B is trained with teacher-trajectory SFT and multi-turn environmental GRPO with a Brier reward, then fine-tuned on its own episodes with each answer passed through a calibration map fitted on the training questions. Under the RL settings the trained model scores a Brier of 0.223 on test against 0.239 for the base model and answers 410 of 411 runs where the base model leaves 12% unanswered. Blended 35/65 with the market price, which the model does not see, it scores 0.209 against 0.223 for the price alone."
+description: "A search-using forecaster for binary prediction-market questions over date-bounded cached news. Gemma 4 26B-A4B is trained with teacher-trajectory SFT and multi-turn environmental GRPO with a Brier reward, then fine-tuned on its own episodes with each answer passed through a calibration map fitted on the training questions. Under the RL settings, over four runs of three seeds each, the trained model scores a Brier of 0.2245 on test against 0.2333 for the base model, and answers all but 3 of 1,644 runs where the base model leaves 12% unanswered. The difference is within noise. Blended 35/65 with the market price, which the model does not see, it scores 0.209 against 0.223 for the price alone."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
+  command: "DATA_REPO=rawace/forecaster-polymarket-news LORA_PATH=rawace/gemma-4-26b-a4b-forecaster-lora SERVED_NAME=forecaster MAX_LORA_RANK=64 bash forecaster/eval/reproduce.sh --no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048"       # ONE command that reproduces your result
   config: ""        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "H200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  minutes: 9     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -70,35 +70,41 @@ run:
 result:
   metric: "Brier score (lower is better)"        # what you measured, for example "tokens per second per GPU" or "task success"
   unit: "mean squared probability error"
-  baseline: 0.2394    # headline number WITHOUT your change (base commit, or the base model)
-  value: 0.2227       # the same WITH it
-  repeats: 3     # how many times you measured each side. At least 3.
+  baseline: 0.2333    # headline number WITHOUT your change (base commit, or the base model)
+  value: 0.2245       # the same WITH it
+  repeats: 12     # how many times you measured each side. At least 3.
   seed: 0
-  conditions: "Strict Brier (an unparsed answer scores as p=0.5), mean of seeds 0, 1, 2 on 137 Polymarket test questions resolved Oct 1 to Dec 1 2026, six turns at most, temperature 0.7, search over the cached corpus with documents that name a later date removed. Both models under the RL settings: thinking off, 2,048 tokens and two tool calls a turn, no final-answer prompt. Seed std: base 0.002, trained 0.003. Paired difference trained minus base: -0.017 +/- 0.014 on test, -0.022 +/- 0.011 over the 203 validation and test questions. Points marked after RL are the model before the calibration stage; points marked earlier model are a model trained before the later-date filter, scored on the unfiltered corpus."    # anything else that fixes the measurement: batch size, context length, sampling settings
+  conditions: "Strict Brier (an unparsed answer scores as p=0.5) on 137 Polymarket test questions resolved Oct 1 to Dec 1 2026: mean of 12 measurements a model, four runs of seeds 0, 1, 2. Six turns at most, temperature 0.7, search over the cached corpus with documents that name a later date removed. Both models under the RL settings: thinking off, 2,048 tokens and two tool calls a turn, no final-answer prompt. Two runs searched the uncut corpus and two the public copy, which cuts each document to 12,000 characters; the scores of the two kinds overlap. A run's mean moves between runs with the same seeds: base 0.2394, 0.2302, 0.2307, 0.2328; trained 0.2227, 0.2244, 0.2279, 0.2228. Std of the 12 measurements: base 0.006, trained 0.004. Paired difference trained minus base, bootstrap over questions: -0.009 +/- 0.013 on test (95% interval -0.035 to +0.016), -0.034 on validation (two runs, -0.071 to +0.001), -0.017 +/- 0.011 over the 203 questions of both (-0.039 to +0.004). Points marked first run come from the first run of each model alone. Points marked after RL are the model before the calibration stage; points marked earlier model are a model trained before the later-date filter, scored on the unfiltered corpus."    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
   points:
-    - {label: "valid answers only: base vs trained", baseline: 0.2380, value: 0.2227}
-    - {label: "share of runs with no parsed answer: base vs trained", baseline: 0.119, value: 0.002}
-    - {label: "three seeds averaged per question: base vs trained", baseline: 0.2289, value: 0.2203}
-    - {label: "96 test questions that had no document naming a later date: base vs trained", baseline: 0.2504, value: 0.2245}
-    - {label: "41 test questions that had a document naming a later date, with those documents removed: base vs trained", baseline: 0.2136, value: 0.2186}
-    - {label: "market price alone vs trained three-seed average", baseline: 0.2226, value: 0.2203}
-    - {label: "market price alone vs base three-seed average blended 10/90 with it (weight fitted on base validation)", baseline: 0.2226, value: 0.2183}
-    - {label: "market price alone vs trained three-seed average blended 35/65 with it (weight fitted on trained validation)", baseline: 0.2226, value: 0.2091}
-    - {label: "validation, 66 questions, strict Brier: base vs trained", baseline: 0.2705, value: 0.2386}
-    - {label: "validation, three seeds averaged: base vs trained", baseline: 0.2732, value: 0.2361}
-    - {label: "validation, share of runs with no parsed answer: base vs trained", baseline: 0.253, value: 0.0}
-    - {label: "share of parsed test answers the White Circle leakage policy flagged: base vs trained", baseline: 0.0083, value: 0.0098}
-    - {label: "after RL, before the calibration stage, strict Brier: base vs model", baseline: 0.2394, value: 0.2348}
-    - {label: "after RL, before the calibration stage, validation strict Brier: base vs model", baseline: 0.2705, value: 0.2648}
+    - {label: "test run 1 of 4, uncut corpus: base vs trained", baseline: 0.2394, value: 0.2227}
+    - {label: "test run 2 of 4, uncut corpus: base vs trained", baseline: 0.2302, value: 0.2244}
+    - {label: "test run 3 of 4, public copy of the corpus: base vs trained", baseline: 0.2307, value: 0.2279}
+    - {label: "test run 4 of 4, public copy of the corpus: base vs trained", baseline: 0.2328, value: 0.2228}
+    - {label: "valid answers only, four runs: base vs trained", baseline: 0.2310, value: 0.2244}
+    - {label: "share of runs with no parsed answer, four runs: base vs trained", baseline: 0.121, value: 0.002}
+    - {label: "all 12 seeds averaged per question: base vs trained", baseline: 0.2283, value: 0.2218}
+    - {label: "market price alone vs trained 12-seed average", baseline: 0.2226, value: 0.2218}
+    - {label: "market price alone vs base 12-seed average blended 10/90 with it (weight fitted on base validation)", baseline: 0.2226, value: 0.2177}
+    - {label: "market price alone vs trained 12-seed average blended 35/65 with it (weight fitted on trained validation)", baseline: 0.2226, value: 0.2094}
+    - {label: "validation, 66 questions, strict Brier, two runs: base vs trained", baseline: 0.2724, value: 0.2387}
+    - {label: "validation run 1 of 2: base vs trained", baseline: 0.2705, value: 0.2386}
+    - {label: "validation run 2 of 2: base vs trained", baseline: 0.2744, value: 0.2388}
+    - {label: "validation, all 6 seeds averaged per question: base vs trained", baseline: 0.2735, value: 0.2358}
+    - {label: "validation, share of runs with no parsed answer, two runs: base vs trained", baseline: 0.260, value: 0.0}
+    - {label: "first run, 96 test questions that had no document naming a later date: base vs trained", baseline: 0.2504, value: 0.2245}
+    - {label: "first run, 41 test questions that had a document naming a later date, with those documents removed: base vs trained", baseline: 0.2136, value: 0.2186}
+    - {label: "first run, share of parsed test answers the White Circle leakage policy flagged: base vs trained", baseline: 0.0083, value: 0.0098}
+    - {label: "after RL, before the calibration stage, one run, strict Brier: base first run vs model", baseline: 0.2394, value: 0.2348}
+    - {label: "after RL, before the calibration stage, one run, validation strict Brier: base first run vs model", baseline: 0.2705, value: 0.2648}
     - {label: "after RL, before the calibration stage, strict Brier of its 1,620 train episodes vs the 1,555 calibrated targets", baseline: 0.2612, value: 0.2380}
-    - {label: "variant not submitted, teacher episodes calibrated, SFT only: validation vs test strict Brier", baseline: 0.2371, value: 0.2427}
-    - {label: "variant not submitted, answers mixed half with the market price: validation strict Brier, submitted model vs variant", baseline: 0.2386, value: 0.2649}
-    - {label: "variant not submitted, market price as the target: validation strict Brier, submitted model vs variant", baseline: 0.2386, value: 0.2792}
-    - {label: "variant not submitted, market price as the target: test strict Brier, submitted model vs variant", baseline: 0.2227, value: 0.2316}
+    - {label: "variant not submitted, one run, teacher episodes calibrated, SFT only: validation vs test strict Brier", baseline: 0.2371, value: 0.2427}
+    - {label: "variant not submitted, one run, answers mixed half with the market price: validation strict Brier, submitted model first run vs variant", baseline: 0.2386, value: 0.2649}
+    - {label: "variant not submitted, one run, market price as the target: validation strict Brier, submitted model first run vs variant", baseline: 0.2386, value: 0.2792}
+    - {label: "variant not submitted, one run, market price as the target: test strict Brier, submitted model first run vs variant", baseline: 0.2227, value: 0.2316}
     - {label: "earlier model, unfiltered corpus, strict Brier: base vs trained", baseline: 0.2363, value: 0.2306}
     - {label: "earlier model, unfiltered corpus, 41 test questions with a document naming a later date: base vs trained", baseline: 0.2165, value: 0.1822}
   # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
@@ -124,15 +130,15 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "https://huggingface.co/rawace/gemma-4-26b-a4b-forecaster-lora"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
   recipe: "forecaster/configs/sft-gemma4-forecaster.yaml"            # path of the Halo config you trained with
   command: "bash forecaster/jobs/sft.sh forecaster/configs/sft-gemma4-forecaster.yaml --data hf://buckets/rawace/forecaster-runs/data-v3 --gradient_accumulation_steps=4 --num_train_epochs=3 --save_steps=25 --eval_steps=25 && bash forecaster/jobs/rl.sh forecaster/configs/rl-gemma4-forecaster.yaml --model /outputs/sft-v4-merged --data hf://buckets/rawace/forecaster-runs/data-v3 --timeout 4 && bash forecaster/jobs/eval.sh /outputs/sft-v4-merged train --lora /outputs/rl-41a90de-12101127/checkpoint-100 --data hf://buckets/rawace/forecaster-runs/data-v3 --seeds 0 1 2 3 --no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048 && python3 -m forecaster.sft.build_sft --questions data/questions/train.jsonl --trajectories trajectories_seed0.jsonl trajectories_seed1.jsonl trajectories_seed2.jsonl trajectories_seed3.jsonl --out data/sft --no-max-brier --fetched 2026-12-06 --per-question 4 --calibrate && bash forecaster/jobs/sft.sh forecaster/configs/sft-gemma4-forecaster.yaml --data hf://buckets/rawace/forecaster-runs/data-v4b --gradient_accumulation_steps=4 --num_train_epochs=3 --save_steps=100 --eval_steps=100"           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
+  dataset: "https://huggingface.co/datasets/rawace/forecaster-polymarket-news"           # where your FULL training dataset is, on HuggingFace
   dataset_code: "forecaster/sft/build_sft.py"      # path of the code that generated it
   generated_with: ["Nebius Token Factory: zai-org/GLM-5.4"]    # models that generated the data, each as "<service>: <model>"
-  eval_command: "DATA_REPO=\"$DATA_REPO\" bash forecaster/eval/reproduce.sh --no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  eval_command: "DATA_REPO=rawace/forecaster-polymarket-news bash forecaster/eval/reproduce.sh --no-final-nudge --no-thinking --max-tool-calls-per-turn 2 --max-tokens 2048"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_data: "https://huggingface.co/datasets/rawace/forecaster-polymarket-news"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -142,8 +148,8 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Firecrawl: 426 of the 2,162 dated news documents in the RL and eval corpora, and the corpus of every live forecast. Nebius Token Factory: teacher trajectories for SFT (zai-org/GLM-5.4) and search-query generation. OpenRouter: evidence audits of teacher trajectories. White Circle: Halo, and a leakage policy checked on all 772 parsed test answers at one request a second (4 of the trained model's 410 flagged, 3 of the base model's 362). An earlier RL run scored the policy as a reward term and got a verdict for 54% of episodes, so the submitted run trains on the Brier reward alone. Usage totals are pending."          # which partner platforms you used, and for what
-  url: ""           # where to look at what you built, for example a demo
+  used: "Firecrawl: 426 of the 2,162 dated news documents in the RL and eval corpora, and the corpus of every live forecast. Nebius Token Factory: teacher trajectories for SFT (zai-org/GLM-5.4) and search-query generation. OpenRouter: evidence audits of teacher trajectories. White Circle: Halo, and a leakage policy checked on all 772 parsed test answers at one request a second (4 of the trained model's 410 flagged, 3 of the base model's 362). An earlier RL run scored the policy as a reward term and got a verdict for 54% of episodes, so the submitted run trains on the Brier reward alone. HuggingFace Jobs ran every training and eval job on H200 GPUs. The writeup's Platforms used section has the amounts that were counted."          # which partner platforms you used, and for what
+  url: "https://huggingface.co/spaces/rawace/agentic-forecaster"           # where to look at what you built, for example a demo
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -160,7 +166,7 @@ partner:
 #   - Before the cutoff, for the judged submission: publish your writeup (below), post on X for a
 #     post-training track (finetune.post), push your final code to your public fork, and make your HuggingFace
 #     model and datasets public. Push nothing after the cutoff, to GitHub or to HuggingFace.
-final_review: false
+final_review: true
 # TRAJECTORIES. Some tracks judge how you worked with coding agents and models. If you used agents and don't
 # submit your trajectories, you're not in those tracks. A submission without trajectories is still judged.
 # Trajectories are the session logs your agents saved while you worked, from your own harness too. Send only
@@ -171,16 +177,16 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+builds_on: ["whitecircle/halo: the Gemma 4 environmental GRPO example config, which forecaster/configs/rl-gemma4-forecaster.yaml is adapted from", "google/gemma-4-26B-A4B-it: the base model", "zai-org/GLM-5.4: wrote the teacher episodes of the first SFT stage"]       # anyone else's published work you reused. You only get credit for what you add on top.
+writeup: "https://huggingface.co/spaces/rawace/agentic-forecaster"         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts: []       # paths with logs, traces or profiles
 agents: [{name: "Codex", model: "GPT-6"}, {name: "Claude Code", model: "Claude Opus 5.5, Claude Fable 5.2"}]          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: "Draft, not the final submission. The test split was corrected on Dec 7: questions that resolved early while their scheduled end lay past the Dec 1 horizon were dropped (180 to 137 test questions), and the prompt now shows the scheduled close date, not the resolution day. All numbers here are on the corrected split. Training has three stages. SFT on 433 teacher episodes chosen without their Brier score (answer parsed, no later-dated document seen, within 0.25 of the market price). Environmental GRPO, 100 steps, Brier reward. Then the model after RL answered every train question four times; one two-parameter map from answer to resolution rate, sigmoid(0.02 + 0.31 logit(p)), was fitted on all 1,620 episodes, and the base model was fine-tuned on 1,555 of them with each final probability passed through the map. The submitted checkpoint is that adapter, one rank-64 LoRA on the base model; the finetune.command chains every stage, and its merge of the first SFT adapter into /outputs/sft-v4-merged is Halo's scripts/after_training/merge_peft_adapters.py. The final forecast uses the market price at the forecast date as an input; the model prompt does not contain it. The RL and eval corpora hold 1,736 documents found through Tavily and 426 through Firecrawl; the teacher corpus also used GDELT. Checkpoint, datasets, writeup and post are not public yet."           # free form: anything else the judges should know
-limitations: "The trained model's edge over the base model is within noise on each split alone: -0.017 on test (95% interval -0.044 to +0.009, paired bootstrap over questions) and -0.032 on validation (-0.070 to +0.003). It clears zero only over the 203 questions of both (-0.022, -0.044 to -0.001). Three other training targets were scored on the same validation and test runs after this one and dropped on their validation scores, so the test number is not a single blind run. The gain is in calibration, not in telling questions apart: the fitted map has a slope of 0.31 on the log-odds, most answers lie between 0.3 and 0.5, and on the 41 test questions that once had a later-dated document the trained model scores 0.2186 against 0.2136 for the base model. A no-search run of the trained model was not made. The calibration map was fitted on outcomes of the train questions; it has two parameters. The text filter drops a document that names a full date after the forecast date (51 of 347 test documents, 21 of 149 validation, 201 of 1,939 training); it does not catch a later event described without a date, and it leaves 4 test, 5 validation and 2 train questions with no documents. An earlier model, trained before this filter on SFT episodes picked by Brier score, was 0.006 better than the base model on the unfiltered test corpus, and all of that edge came from the 41 questions with a later-dated document. The White Circle policy was not part of the reward: as a reward term in the earlier RL run the API's rate limit refused 46% of its checks. The blend weight was fitted on 66 validation questions. Every question is from Polymarket over a few months of 2026. General capability regressions were not measured."     # free form: where it does not help, what it costs, what you did not test
+notes: "The test split was corrected on Dec 7: questions that resolved early while their scheduled end lay past the Dec 1 horizon were dropped (180 to 137 test questions), and the prompt now shows the scheduled close date, not the resolution day. All numbers here are on the corrected split. Training has three stages. SFT on 433 teacher episodes chosen without their Brier score (answer parsed, no later-dated document seen, within 0.25 of the market price). Environmental GRPO, 100 steps, Brier reward. Then the model after RL answered every train question four times; one two-parameter map from answer to resolution rate, sigmoid(0.02 + 0.31 logit(p)), was fitted on all 1,620 episodes, and the base model was fine-tuned on 1,555 of them with each final probability passed through the map. The submitted checkpoint is that adapter, one rank-64 LoRA on the base model; the finetune.command chains every stage, and its merge of the first SFT adapter into /outputs/sft-v4-merged is Halo's scripts/after_training/merge_peft_adapters.py. The final forecast uses the market price at the forecast date as an input; the model prompt does not contain it. The RL and eval corpora hold 1,736 documents found through Tavily and 426 through Firecrawl; the teacher corpus also used GDELT. run.command scores the trained adapter; the same script with no LORA_PATH and no SERVED_NAME scores the base model (finetune.eval_command), and base_commit has no forecaster/ folder to run it from. The headline is the mean of four runs a model because one run's mean moved by up to 0.009 between runs with the same seeds; the first pair of runs alone read 0.2394 against 0.2227. Trajectories are not attached: the session files hold personal details and were not cleaned. The post on X is not up yet at this commit."           # free form: anything else the judges should know
+limitations: "The trained model's edge over the base model is within noise: -0.009 on test (95% interval -0.035 to +0.016, paired bootstrap over questions, four runs a model), -0.034 on validation (-0.071 to +0.001, two runs) and -0.017 over the 203 questions of both (-0.039 to +0.004). One run's mean moves by up to 0.009 between runs with the same seeds, so a single pair of runs can show a gap twice the size or a third of it. Three other training targets were scored on validation and test after this one and dropped on their validation scores, and the last three test runs came after the choice, so the test number is not a single blind run. The gain is in calibration, not in telling questions apart: the fitted map has a slope of 0.31 on the log-odds, 70% of test answers lie between 0.3 and 0.5, and in the first run, on the 41 test questions that once had a later-dated document, the trained model scores 0.2186 against 0.2136 for the base model. What the trained model does reliably is answer: 3 of 1,644 test runs had no parsed answer against 12% for the base model. A no-search run of the trained model was not made. The calibration map was fitted on outcomes of the train questions; it has two parameters. The text filter drops a document that names a full date after the forecast date (51 of 347 test documents, 21 of 149 validation, 201 of 1,939 training); it does not catch a later event described without a date, and it leaves 4 test, 5 validation and 2 train questions with no documents. An earlier model, trained before this filter on SFT episodes picked by Brier score, was 0.006 better than the base model on the unfiltered test corpus, and all of that edge came from the 41 questions with a later-dated document. The White Circle policy was not part of the reward: as a reward term in the earlier RL run the API's rate limit refused 46% of its checks. The blend weight was fitted on 66 validation questions. Every question is from Polymarket over a few months of 2026. General capability regressions were not measured."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
