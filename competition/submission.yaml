@@ -84,6 +84,7 @@ result:
     - {label: "test run 2 of 4, uncut corpus: base vs trained", baseline: 0.2302, value: 0.2244}
     - {label: "test run 3 of 4, public copy of the corpus: base vs trained", baseline: 0.2307, value: 0.2279}
     - {label: "test run 4 of 4, public copy of the corpus: base vs trained", baseline: 0.2328, value: 0.2228}
+    - {label: "check of run.command on the public model and dataset, a fifth trained run that is not in the headline mean: base four-run mean vs that run", baseline: 0.2333, value: 0.2240}
     - {label: "valid answers only, four runs: base vs trained", baseline: 0.2310, value: 0.2244}
     - {label: "share of runs with no parsed answer, four runs: base vs trained", baseline: 0.121, value: 0.002}
     - {label: "all 12 seeds averaged per question: base vs trained", baseline: 0.2283, value: 0.2218}
