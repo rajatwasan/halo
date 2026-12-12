@@ -453,3 +453,42 @@ def test_export_re_renders_the_question_turn_from_the_current_question(questions
     assert row["messages"][1] == {"role": "user", "content": render_question(q)}
     (untouched,) = export_rows([episode])
     assert untouched["messages"][1]["content"].startswith("The prompt the teacher saw")
+
+
+def test_calibrate_rewrites_answers_with_one_map_fitted_on_every_answered_episode(tmp_path, questions):
+    # Answers of 0.1 resolve YES half the time and answers of 0.9 three times in four: the fitted map lifts 0.1 to 0.5.
+    train = next(q for q in questions if q.split == "train")
+    low = [dataclasses.replace(train, id=f"low-{i}", outcome=i % 2) for i in range(8)]
+    high = [dataclasses.replace(train, id=f"high-{i}", outcome=int(i > 0)) for i in range(4)]
+    write_jsonl(tmp_path / "q.jsonl", [*low, *high])
+    write_jsonl(tmp_path / "t.jsonl", [_episode(q, p=0.1) for q in low] + [_episode(q, p=0.9) for q in high])
+
+    stats = build_sft.main(
+        str(tmp_path / "q.jsonl"), [str(tmp_path / "t.jsonl")], str(tmp_path / "out"), max_brier=None, calibrate=True
+    )
+
+    kept = read_jsonl(tmp_path / "out/selected_trajectories.jsonl", Trajectory)
+    lifted = {t.probability for t in kept if t.question_id.startswith("low")}
+    assert lifted == {0.5}
+    assert all(t.messages[-1]["content"].endswith(f"<probability>{t.probability:.2f}</probability>") for t in kept)
+    assert stats["calibration"]["slope"] > 0
+    rows = [json.loads(line) for line in (tmp_path / "out/sft.jsonl").read_text().splitlines()]
+    assert [r["messages"][-1]["content"] for r in rows] == [t.messages[-1]["content"] for t in kept]
+
+
+def test_market_weight_mixes_answers_with_the_price_and_refuses_an_unpriced_question(tmp_path, questions):
+    train = next(q for q in questions if q.split == "train")
+    priced = dataclasses.replace(train, id="priced", outcome=0, market_prob=0.6)
+    other = dataclasses.replace(train, id="other", outcome=1, market_prob=0.9)
+    write_jsonl(tmp_path / "q.jsonl", [priced, other])
+    write_jsonl(tmp_path / "t.jsonl", [_episode(priced, p=0.2), _episode(other, p=0.5)])
+    kwargs = {"trajectories": [str(tmp_path / "t.jsonl")], "max_brier": None, "market_weight": 0.5}
+
+    build_sft.main(str(tmp_path / "q.jsonl"), out=str(tmp_path / "out"), **kwargs)
+    kept = read_jsonl(tmp_path / "out/selected_trajectories.jsonl", Trajectory)
+    assert {t.question_id: t.probability for t in kept} == {"priced": 0.4, "other": 0.7}
+    assert kept[0].messages[-1]["content"].endswith(f"<probability>{kept[0].probability:.2f}</probability>")
+
+    write_jsonl(tmp_path / "q.jsonl", [priced, dataclasses.replace(other, market_prob=None)])
+    with pytest.raises(ValueError, match="other"):
+        build_sft.main(str(tmp_path / "q.jsonl"), out=str(tmp_path / "refused"), **kwargs)

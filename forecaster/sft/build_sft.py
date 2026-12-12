@@ -6,6 +6,7 @@ Writes ``<out>/sft.jsonl`` (``messages`` + ``tools`` rows for ``conversation_fie
 """
 
 import argparse
+import dataclasses
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from forecaster.agent.prompt import FINAL_TURN_PROMPT, TOOLS, render_question
 from forecaster.agent.tools import NO_RESULTS
 from forecaster.data.corpus.later_dates import has_later_date
 from forecaster.schema import Question, Trajectory, read_jsonl, write_jsonl
+from forecaster.sft.calibration import fit_logit_map, rewrite_answer
 
 logger = logging.getLogger(__name__)
 
@@ -242,13 +244,18 @@ def main(
     max_calls_per_turn: int | None = 2,
     max_market_gap: float | None = None,
     fetched: date | None = None,
+    calibrate: bool = False,
+    market_weight: float = 0.0,
     recall_outcome_margin: float = RECALL_OUTCOME_MARGIN,
     recall_market_gap: float = RECALL_MARKET_GAP,
     final_prompt: bool = False,
 ) -> dict:
     """Build the SFT dataset under ``out`` and return its stats. Raises on a trajectory whose question is not in
     the train split: anything else in SFT is a leak into val, test or fresh. ``fetched``, the day the teacher's
-    corpus was fetched, drops every episode a tool result of which names a date after the forecast date."""
+    corpus was fetched, drops every episode a tool result of which names a date after the forecast date.
+    ``market_weight`` mixes each selected answer with the market price at the forecast date, at that weight on the
+    price, and raises on a question without one. ``calibrate`` then fits one map from answer to resolution rate on
+    every answered episode left and rewrites the selected answers with it."""
     qs = {q.id: q for q in read_jsonl(questions, Question)}
     trajs = [t for path in trajectories for t in read_jsonl(path, Trajectory)]
     leaked = sorted({t.question_id for t in trajs if t.question_id not in qs or qs[t.question_id].split != "train"})
@@ -273,6 +280,20 @@ def main(
         pool = [t for t in pool if not saw_later_date(t, qs[t.question_id].forecast_date, fetched)]
     n_later_dated = sum(t.question_id not in recalled for t in trajs) - len(pool)
     kept = select(pool, max_brier, per_question, max_calls_per_turn, market, max_market_gap)
+    if market_weight and (unpriced := sorted({t.question_id for t in kept} - set(market))):
+        raise ValueError(
+            f"market_weight needs a market price for every selected question; {len(unpriced)} have none "
+            f"({', '.join(unpriced[:10])}). Drop them from the trajectories or build without --market-weight."
+        )
+
+    def target(t: Trajectory) -> float:
+        return t.probability + market_weight * (market.get(t.question_id, t.probability) - t.probability)
+
+    calibrated = None
+    if calibrate:
+        calibrated = fit_logit_map([(target(t), t.outcome) for t in pool if t.finish == "answer"])
+    if calibrate or market_weight:
+        kept = [rewrite_answer(t, calibrated(target(t)) if calibrated else target(t)) for t in kept]
     out_dir = Path(out)
     out_dir.mkdir(parents=True, exist_ok=True)
     excluded = sorted(rl_excluded(recalled, base_recalled))
@@ -304,6 +325,8 @@ def main(
         "max_brier": max_brier,
         "max_market_gap": max_market_gap,
         "saw_later_date": n_later_dated,
+        "calibration": None if calibrated is None else dataclasses.asdict(calibrated),
+        "market_weight": market_weight,
         "per_question": per_question,
         "max_calls_per_turn": max_calls_per_turn,
         "final_prompt": final_prompt,
@@ -353,6 +376,17 @@ def cli(argv: list[str] | None = None) -> dict:
         "--max-market-gap", type=float, help="With --no-max-brier: the widest gap to the market price."
     )
     parser.add_argument("--fetched", type=date.fromisoformat, help="The day the teacher's corpus was fetched.")
+    parser.add_argument(
+        "--calibrate",
+        action="store_true",
+        help="Rewrite each kept answer with a map from answer to resolution rate fitted on all answered episodes.",
+    )
+    parser.add_argument(
+        "--market-weight",
+        type=float,
+        default=0.0,
+        help="Mix each kept answer with the market price at the forecast date, at this weight on the price.",
+    )
     parser.add_argument("--per-question", type=int, default=1)
     parser.add_argument("--max-calls-per-turn", type=int, default=2, help="The RL env's max_tool_calls_per_turn.")
     parser.add_argument("--recall-outcome-margin", type=float, default=RECALL_OUTCOME_MARGIN)
