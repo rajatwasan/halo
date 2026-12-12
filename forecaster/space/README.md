@@ -32,18 +32,27 @@ publication dates on or after the forecast date are excluded when building the c
 from it, and so is a document whose title or text names a full date after the forecast date. The
 prompt contains no outcome or market price.
 
-Training ran on Halo 1.3.0 in two stages. SFT used 433 teacher episodes from `zai-org/GLM-5.4` on
+Training ran on Halo 1.3.0 in three stages. SFT used 433 teacher episodes from `zai-org/GLM-5.4` on
 256 questions. An episode was kept when its answer parsed, it was shown no later-dated document and
 its answer was within 0.25 of the market price; its Brier score played no part. Environmental GRPO
-then ran 100 steps of 32 episodes on 405 questions, with one minus the Brier score as the reward. A
-White Circle policy that flags use of information from after the forecast date checks the saved
-answers after training.
+then ran 100 steps of 32 episodes on 405 questions, with one minus the Brier score as the reward.
+
+RL taught the model to finish with an answer and left it overconfident. Each step trains on four
+questions, so 100 steps visit a training question once, and the Brier score of its episodes did not
+move during the run. The third stage fixes that with the model's own play. The model after RL
+answered every train question four times, 1,620 episodes that score 0.2612, worse than a constant
+0.5. One map from answer to resolution rate, `sigmoid(0.02 + 0.31 * logit(p))`, was fitted on all of
+them. The base model was then fine-tuned on 1,555 of the episodes with each final probability
+passed through the map. The map has two parameters, so an episode's target follows what the episode
+said and how such answers resolved on average, not its own outcome. The submitted model is this
+last adapter, one rank-64 LoRA on the base model. A White Circle policy that flags use of
+information from after the forecast date checks its saved answers.
 
 Resolved Polymarket questions are split by resolution date: train before September 2026, validation
 in September, and test from October 1 through December 1. Duplicate events stay in one split.
 
 The final forecast averages three seeds of the trained model and mixes that with the market price at
-the forecast date, 25% model and 75% market. The weight was fitted on the validation split.
+the forecast date, 35% model and 65% market. The weight was fitted on the validation split.
 
 ## Results
 
@@ -54,16 +63,29 @@ thinking off, 2,048 tokens a turn, two tool calls a turn and no final-answer pro
 | Forecast | Strict Brier | Three seeds averaged | Runs with no parsed answer |
 | --- | --- | --- | --- |
 | Base model | 0.2394 | 0.2289 | 11.9% |
-| Trained model | 0.2348 | 0.2278 | 0.0% |
+| After RL, before calibration | 0.2348 | 0.2278 | 0.0% |
+| Trained model | 0.2227 | 0.2203 | 0.2% |
 | Market price alone | | 0.2226 | |
 
-The trained model scores 0.005 better than the base model, which is within noise: the paired
-difference has a standard error of 0.012 and a 95% bootstrap interval from -0.027 to 0.018. What
-training changed is reliability. The trained model answered all 411 runs; the base model was still
-searching when its turns ran out in 43 and gave an unparsable answer in 6. During RL the share of
-episodes with a parsed answer rose from 86% in the first 25 steps to 99% in the rest. A no-search
-run of the trained model was not made. The Results, Reliability and Trajectories tabs show these
-test runs.
+The trained model scores 0.017 better than the base model, with a standard error of 0.014 and a 95%
+bootstrap interval from -0.044 to 0.009. On validation it is 0.032 better (-0.070 to 0.003). Neither
+interval clears zero alone; over the 203 questions of both splits the difference is 0.022, from
+-0.044 to -0.001. The trained model answered 410 of 411 runs; the base model was still searching
+when its turns ran out in 43 and gave an unparsable answer in 6.
+
+Calibration is where the gain comes from. Before the third stage the model's answers below 10% came
+true 21% of the time on test. After it most answers lie between 0.3 and 0.5, and the mean answer is
+0.42 where 39% of test questions resolved yes. The model did not get better at telling questions
+apart: the map's slope of 0.31 says its confidence carried about a third of the information it
+claimed. A no-search run of the trained model was not made. The Results, Reliability and
+Trajectories tabs show these test runs.
+
+Three other training targets were tried after this one was scored and dropped on their validation
+scores: teacher episodes passed through a map of their own with no RL after (0.2371 on validation
+with 22% of runs unanswered, 0.2427 on test), and the model's answers mixed with the market price at
+the forecast date at half weight (0.2649 on validation) and at full weight (0.2792 on validation,
+0.2316 on test). Training toward the market price made the model confident again without the
+market's knowledge.
 
 ### The earlier model and later-dated documents
 
@@ -72,9 +94,9 @@ date, on 280 SFT episodes picked for a Brier score of at most 0.2, with the Whit
 a second reward term. On the unfiltered test corpus it scored 0.2306 against 0.2363 for the base
 model. All of that edge came from the 41 test questions with a later-dated document, where it scored
 0.1822 against 0.2165; on the other 96 it scored 0.2513 against 0.2448. With those documents
-removed, the retrained model scores 0.2096 on the same 41 questions and the base model 0.2136, and
-on the other 96 they score 0.2455 and 0.2504. The retrained model is the one submitted, and every
-other number on this page is its own.
+removed, the submitted model scores 0.2186 on the same 41 questions and the base model 0.2136, and
+on the other 96 they score 0.2245 and 0.2504. Every other number on this page is the submitted
+model's own.
 
 ### Validation under the RL settings
 
@@ -84,19 +106,18 @@ two tool calls a turn and no final-answer prompt, three seeds each.
 | Forecast | Strict Brier | Three seeds averaged | Runs with no parsed answer |
 | --- | --- | --- | --- |
 | Base model | 0.2705 | 0.2732 | 25.3% |
-| Trained model | 0.2648 | 0.2586 | 0.0% |
+| After RL, before calibration | 0.2648 | 0.2586 | 0.0% |
+| Trained model | 0.2386 | 0.2361 | 0.0% |
 | Market price alone | | 0.2189 | |
 | Always 0.5 | | 0.2500 | |
 
 The trained model answered all 198 runs. The base model was still searching when its turns ran out
-in 45 of 198 and gave an unparsable answer in 5 more. Accuracy did not improve beyond noise: trained
-minus base on strict Brier is -0.006, with a 95% bootstrap interval of -0.052 to 0.039. Both models
-score worse than a constant 0.5 on this split, and the trained model's mean forecast is 0.32 where
-47% of the questions resolved yes.
+in 45 of 198 and gave an unparsable answer in 5 more. The trained model's mean forecast is 0.42
+where 47% of the questions resolved yes.
 
-The blend scores 0.009 ± 0.005 better than the market on the test split. On the 66 validation
-questions, where its weight was fitted, the gain is 0.004 ± 0.009. The blend result is therefore
-suggestive, not established.
+The blend scores 0.2091 on the test split against 0.2226 for the market, 0.013 better with a 95%
+bootstrap interval of -0.027 to -0.001. On the 66 validation questions, where its weight was
+fitted, it scores 0.2128 against 0.2189.
 
 The test split was corrected on December 7. A market that resolves early usually resolves YES, and
 the first split kept such markets even when their scheduled end lay after December 1, while markets
@@ -136,10 +157,10 @@ eval. The tables used
 
 ```bash
 python3 -m forecaster.eval.blend --run-dir "$RUN" --questions "$QUESTIONS" --fit-run-dir "$VAL_RUN" --fit-questions "$VAL_QUESTIONS"
-python3 -m forecaster.space.public_results --run-dir "$RUN" --name rl-checkpoint-100 --role RL
+python3 -m forecaster.space.public_results --run-dir "$RUN" --name forecaster-calibrated --role SFT
 ```
 
-Training and evaluation ran on HuggingFace Jobs with H200 GPUs: one for SFT and each eval, two for RL.
+Training and evaluation ran on HuggingFace Jobs with H200 GPUs: one for each SFT stage and each eval, two for RL.
 Public checkpoint IDs, dataset revisions and a clean-checkout rerun remain pending.
 The evaluation package uses the standard library alone.
 
@@ -191,11 +212,11 @@ and the owner's reused-work disclosure remain to be supplied.
 
 | Platform | What ran there | How much |
 | --- | --- | --- |
-| Hugging Face | Jobs for SFT, RL and every eval on H200 GPUs; private datasets, checkpoints and this Space | The submitted RL run took 3.8 hours on two H200s and its SFT run 28 minutes on one; earlier training runs and seventeen evals also ran there; dollar total pending |
+| Hugging Face | Jobs for SFT, RL and every eval on H200 GPUs; private datasets, checkpoints and this Space | The submitted model's stages took 28 minutes (first SFT), 3.8 hours on two H200s (RL), 35 minutes (the model's own episodes) and 59 minutes (last SFT); earlier training runs, three variants that were dropped and the evals also ran there; dollar total pending |
 | Firecrawl | Search for dated news documents, and the corpus of each live forecast | 426 of the 2,162 documents in the RL and eval corpora; credit total pending |
 | Nebius Token Factory | Teacher episodes with `zai-org/GLM-5.4` and search-query generation | 842 teacher episodes; spend total pending |
 | OpenRouter | Evidence audits of teacher episodes | Usage total pending |
-| White Circle | Halo for all training, and a leakage policy checked on the saved test answers | 773 answers checked at one request a second: 1 of the trained model's 411 flagged and 3 of the base model's 362. As a reward term in the earlier RL run the policy got a verdict for 54% of episodes, so the submitted run does not use it |
+| White Circle | Halo for all training, and a leakage policy checked on the saved test answers | 772 answers checked at one request a second: 4 of the trained model's 410 flagged and 3 of the base model's 362. As a reward term in the earlier RL run the policy got a verdict for 54% of episodes, so the submitted run does not use it |
 
 Tavily, which is not a partner platform, supplied the other 1,736 corpus documents.
 
@@ -209,9 +230,12 @@ The filter leaves 4 test, 5 validation and 2 train questions with no documents. 
 questions, 25 of 137 have a forecast date before the last train question resolved, and 36 of 66 on
 validation.
 
-The trained model's edge over the base model is within noise on both splits, and the blend's gain
-over the market is within about two standard errors. On test the trained model's answers below 10%
-come true 21% of the time. The blend weight was fitted on 66 validation questions. Every question
-is from Polymarket, over two months. This site shows saved artifacts and runs no inference or live
-search. General capability regressions were not measured.
+The trained model's edge over the base model is within noise on each split alone and clears zero
+only over both. The chosen model was picked among four on validation after all had been scored on
+test, so the test number is not a single blind run. The gain is in calibration: the model is no
+better than the base model at telling questions apart, and on the 41 test questions that once had a
+later-dated document it scores slightly worse. The calibration map and the blend weight were fitted
+on 405 train and 66 validation questions. Every question is from Polymarket, over two months. This
+site shows saved artifacts and runs no inference or live search. General capability regressions
+were not measured.
 Public release, final review, public artifact links and the X post are owner actions.

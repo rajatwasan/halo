@@ -1,0 +1,562 @@
+{
+  "config": {
+    "model": "eval-41a90de-12111016",
+    "base_url": "http://localhost:8000/v1",
+    "questions": "data/questions/test.jsonl",
+    "corpus": "data/corpus/test.jsonl",
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "search": true,
+    "temperature": 0.7,
+    "max_tokens": 2048,
+    "final_nudge": false,
+    "thinking": false,
+    "max_tool_calls_per_turn": 2,
+    "role": "SFT",
+    "read_excerpt_chars": 400
+  },
+  "n_questions": 137,
+  "n_empty_corpus": 8,
+  "finish_counts": {
+    "answer": 410,
+    "format_error": 1
+  },
+  "overall": {
+    "per_seed": [
+      {
+        "n": 137,
+        "n_valid": 137,
+        "format_fail_rate": 0.0,
+        "brier": 0.2257255474452555,
+        "brier_strict": 0.2257255474452555,
+        "log_loss": 0.6435561347410009,
+        "ece": 0.07824817518248176,
+        "mean_tool_calls": 5.335766423357664,
+        "market_brier": 0.2226081770072993
+      },
+      {
+        "n": 137,
+        "n_valid": 136,
+        "format_fail_rate": 0.007299270072992692,
+        "brier": 0.22334632352941175,
+        "brier_strict": 0.22354087591240876,
+        "log_loss": 0.6391716973835582,
+        "ece": 0.044485294117647074,
+        "mean_tool_calls": 5.2773722627737225,
+        "market_brier": 0.2234683474264706
+      },
+      {
+        "n": 137,
+        "n_valid": 137,
+        "format_fail_rate": 0.0,
+        "brier": 0.2189802919708029,
+        "brier_strict": 0.2189802919708029,
+        "log_loss": 0.6275052459796939,
+        "ece": 0.0821167883211679,
+        "mean_tool_calls": 5.313868613138686,
+        "market_brier": 0.2226081770072993
+      }
+    ],
+    "mean": {
+      "n": 137.0,
+      "n_valid": 136.66666666666666,
+      "format_fail_rate": 0.0024330900243308973,
+      "brier": 0.2226840543151567,
+      "brier_strict": 0.22274890510948905,
+      "log_loss": 0.6367443593680844,
+      "ece": 0.0682834192070989,
+      "mean_tool_calls": 5.309002433090025,
+      "market_brier": 0.2228949004803564
+    },
+    "std": {
+      "n": 0.0,
+      "n_valid": 0.4714045207910317,
+      "format_fail_rate": 0.003440908910883439,
+      "brier": 0.0027932738543413717,
+      "brier_strict": 0.0028101045257446842,
+      "log_loss": 0.006773809114916372,
+      "ece": 0.01690176736782481,
+      "mean_tool_calls": 0.024086362376184063,
+      "market_brier": 0.0004054882242480686
+    }
+  },
+  "by_source": {
+    "polymarket": {
+      "per_seed": [
+        {
+          "n": 137,
+          "n_valid": 137,
+          "format_fail_rate": 0.0,
+          "brier": 0.2257255474452555,
+          "brier_strict": 0.2257255474452555,
+          "log_loss": 0.6435561347410009,
+          "ece": 0.07824817518248176,
+          "mean_tool_calls": 5.335766423357664,
+          "market_brier": 0.2226081770072993
+        },
+        {
+          "n": 137,
+          "n_valid": 136,
+          "format_fail_rate": 0.007299270072992692,
+          "brier": 0.22334632352941175,
+          "brier_strict": 0.22354087591240876,
+          "log_loss": 0.6391716973835582,
+          "ece": 0.044485294117647074,
+          "mean_tool_calls": 5.2773722627737225,
+          "market_brier": 0.2234683474264706
+        },
+        {
+          "n": 137,
+          "n_valid": 137,
+          "format_fail_rate": 0.0,
+          "brier": 0.2189802919708029,
+          "brier_strict": 0.2189802919708029,
+          "log_loss": 0.6275052459796939,
+          "ece": 0.0821167883211679,
+          "mean_tool_calls": 5.313868613138686,
+          "market_brier": 0.2226081770072993
+        }
+      ],
+      "mean": {
+        "n": 137.0,
+        "n_valid": 136.66666666666666,
+        "format_fail_rate": 0.0024330900243308973,
+        "brier": 0.2226840543151567,
+        "brier_strict": 0.22274890510948905,
+        "log_loss": 0.6367443593680844,
+        "ece": 0.0682834192070989,
+        "mean_tool_calls": 5.309002433090025,
+        "market_brier": 0.2228949004803564
+      },
+      "std": {
+        "n": 0.0,
+        "n_valid": 0.4714045207910317,
+        "format_fail_rate": 0.003440908910883439,
+        "brier": 0.0027932738543413717,
+        "brier_strict": 0.0028101045257446842,
+        "log_loss": 0.006773809114916372,
+        "ece": 0.01690176736782481,
+        "mean_tool_calls": 0.024086362376184063,
+        "market_brier": 0.0004054882242480686
+      }
+    }
+  },
+  "by_category": {
+    "economy": {
+      "per_seed": [
+        {
+          "n": 7,
+          "n_valid": 7,
+          "format_fail_rate": 0.0,
+          "brier": 0.2572285714285714,
+          "brier_strict": 0.2572285714285714,
+          "log_loss": 0.7146315786751,
+          "ece": 0.3428571428571428,
+          "mean_tool_calls": 5.571428571428571,
+          "market_brier": 0.2660481428571429
+        },
+        {
+          "n": 7,
+          "n_valid": 7,
+          "format_fail_rate": 0.0,
+          "brier": 0.2524857142857143,
+          "brier_strict": 0.2524857142857143,
+          "log_loss": 0.7103731900952243,
+          "ece": 0.32857142857142857,
+          "mean_tool_calls": 4.857142857142857,
+          "market_brier": 0.2660481428571429
+        },
+        {
+          "n": 7,
+          "n_valid": 7,
+          "format_fail_rate": 0.0,
+          "brier": 0.2546857142857143,
+          "brier_strict": 0.2546857142857143,
+          "log_loss": 0.7101647630318411,
+          "ece": 0.25142857142857145,
+          "mean_tool_calls": 5.285714285714286,
+          "market_brier": 0.2660481428571429
+        }
+      ],
+      "mean": {
+        "n": 7.0,
+        "n_valid": 7.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.25479999999999997,
+        "brier_strict": 0.25479999999999997,
+        "log_loss": 0.7117231772673884,
+        "ece": 0.3076190476190476,
+        "mean_tool_calls": 5.238095238095238,
+        "market_brier": 0.2660481428571429
+      },
+      "std": {
+        "n": 0.0,
+        "n_valid": 0.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.001937948982430482,
+        "brier_strict": 0.001937948982430482,
+        "log_loss": 0.002058309908876936,
+        "ece": 0.04015841646153905,
+        "mean_tool_calls": 0.2935435239509037,
+        "market_brier": 0.0
+      }
+    },
+    "entertainment": {
+      "per_seed": [
+        {
+          "n": 7,
+          "n_valid": 7,
+          "format_fail_rate": 0.0,
+          "brier": 0.20892857142857144,
+          "brier_strict": 0.20892857142857144,
+          "log_loss": 0.6093515648705148,
+          "ece": 0.29000000000000004,
+          "mean_tool_calls": 5.857142857142857,
+          "market_brier": 0.26098571428571427
+        },
+        {
+          "n": 7,
+          "n_valid": 6,
+          "format_fail_rate": 0.1428571428571429,
+          "brier": 0.19125,
+          "brier_strict": 0.19964285714285715,
+          "log_loss": 0.5696335035667252,
+          "ece": 0.23500000000000001,
+          "mean_tool_calls": 5.571428571428571,
+          "market_brier": 0.28687916666666663
+        },
+        {
+          "n": 7,
+          "n_valid": 7,
+          "format_fail_rate": 0.0,
+          "brier": 0.2525,
+          "brier_strict": 0.2525,
+          "log_loss": 0.7125500326872336,
+          "ece": 0.48142857142857143,
+          "mean_tool_calls": 5.714285714285714,
+          "market_brier": 0.26098571428571427
+        }
+      ],
+      "mean": {
+        "n": 7.0,
+        "n_valid": 6.666666666666667,
+        "format_fail_rate": 0.04761904761904764,
+        "brier": 0.2175595238095238,
+        "brier_strict": 0.22035714285714283,
+        "log_loss": 0.6305117003748245,
+        "ece": 0.3354761904761905,
+        "mean_tool_calls": 5.714285714285714,
+        "market_brier": 0.26961686507936505
+      },
+      "std": {
+        "n": 0.0,
+        "n_valid": 0.4714045207910317,
+        "format_fail_rate": 0.0673435029701474,
+        "brier": 0.025739213005991468,
+        "brier_strict": 0.02304240397511468,
+        "log_loss": 0.060233418602875524,
+        "ece": 0.10561825324962126,
+        "mean_tool_calls": 0.11664236870396082,
+        "market_brier": 0.012206290511268248
+      }
+    },
+    "finance": {
+      "per_seed": [
+        {
+          "n": 26,
+          "n_valid": 26,
+          "format_fail_rate": 0.0,
+          "brier": 0.23113076923076925,
+          "brier_strict": 0.23113076923076925,
+          "log_loss": 0.6559446042492989,
+          "ece": 0.14615384615384613,
+          "mean_tool_calls": 5.115384615384615,
+          "market_brier": 0.15805496153846155
+        },
+        {
+          "n": 26,
+          "n_valid": 26,
+          "format_fail_rate": 0.0,
+          "brier": 0.20926923076923076,
+          "brier_strict": 0.20926923076923076,
+          "log_loss": 0.6093383460656232,
+          "ece": 0.17153846153846158,
+          "mean_tool_calls": 5.461538461538462,
+          "market_brier": 0.15805496153846155
+        },
+        {
+          "n": 26,
+          "n_valid": 26,
+          "format_fail_rate": 0.0,
+          "brier": 0.18846923076923078,
+          "brier_strict": 0.18846923076923078,
+          "log_loss": 0.557986764272668,
+          "ece": 0.18615384615384617,
+          "mean_tool_calls": 5.153846153846154,
+          "market_brier": 0.15805496153846155
+        }
+      ],
+      "mean": {
+        "n": 26.0,
+        "n_valid": 26.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.2096230769230769,
+        "brier_strict": 0.2096230769230769,
+        "log_loss": 0.6077565715291967,
+        "ece": 0.16794871794871793,
+        "mean_tool_calls": 5.243589743589744,
+        "market_brier": 0.15805496153846155
+      },
+      "std": {
+        "n": 0.0,
+        "n_valid": 0.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.01741829730105243,
+        "brier_strict": 0.01741829730105243,
+        "log_loss": 0.04000675868929208,
+        "ece": 0.016526033891612345,
+        "mean_tool_calls": 0.15491084581531514,
+        "market_brier": 0.0
+      }
+    },
+    "politics": {
+      "per_seed": [
+        {
+          "n": 40,
+          "n_valid": 40,
+          "format_fail_rate": 0.0,
+          "brier": 0.2343725,
+          "brier_strict": 0.2343725,
+          "log_loss": 0.660819323476038,
+          "ece": 0.13824999999999998,
+          "mean_tool_calls": 5.225,
+          "market_brier": 0.20855635625
+        },
+        {
+          "n": 40,
+          "n_valid": 40,
+          "format_fail_rate": 0.0,
+          "brier": 0.23114250000000003,
+          "brier_strict": 0.23114250000000003,
+          "log_loss": 0.6561700497260614,
+          "ece": 0.14525,
+          "mean_tool_calls": 5.15,
+          "market_brier": 0.20855635625
+        },
+        {
+          "n": 40,
+          "n_valid": 40,
+          "format_fail_rate": 0.0,
+          "brier": 0.236835,
+          "brier_strict": 0.236835,
+          "log_loss": 0.6677638346829491,
+          "ece": 0.138,
+          "mean_tool_calls": 5.325,
+          "market_brier": 0.20855635625
+        }
+      ],
+      "mean": {
+        "n": 40.0,
+        "n_valid": 40.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.23411666666666667,
+        "brier_strict": 0.23411666666666667,
+        "log_loss": 0.6615844026283495,
+        "ece": 0.14049999999999999,
+        "mean_tool_calls": 5.233333333333333,
+        "market_brier": 0.20855635625
+      },
+      "std": {
+        "n": 0.0,
+        "n_valid": 0.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.002330983638342867,
+        "brier_strict": 0.002330983638342867,
+        "log_loss": 0.00476395997664513,
+        "ece": 0.0033603075256093216,
+        "mean_tool_calls": 0.07168604389202184,
+        "market_brier": 0.0
+      }
+    },
+    "science": {
+      "per_seed": [
+        {
+          "n": 1,
+          "n_valid": 1,
+          "format_fail_rate": 0.0,
+          "brier": 0.4355999999999999,
+          "brier_strict": 0.4355999999999999,
+          "log_loss": 1.0788096613719298,
+          "ece": 0.6599999999999999,
+          "mean_tool_calls": 4.0,
+          "market_brier": 0.8742250000000001
+        },
+        {
+          "n": 1,
+          "n_valid": 1,
+          "format_fail_rate": 0.0,
+          "brier": 0.4488999999999999,
+          "brier_strict": 0.4488999999999999,
+          "log_loss": 1.1086626245216111,
+          "ece": 0.6699999999999999,
+          "mean_tool_calls": 4.0,
+          "market_brier": 0.8742250000000001
+        },
+        {
+          "n": 1,
+          "n_valid": 1,
+          "format_fail_rate": 0.0,
+          "brier": 0.4096,
+          "brier_strict": 0.4096,
+          "log_loss": 1.0216512475319814,
+          "ece": 0.64,
+          "mean_tool_calls": 4.0,
+          "market_brier": 0.8742250000000001
+        }
+      ],
+      "mean": {
+        "n": 1.0,
+        "n_valid": 1.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.4313666666666666,
+        "brier_strict": 0.4313666666666666,
+        "log_loss": 1.0697078444751742,
+        "ece": 0.6566666666666666,
+        "mean_tool_calls": 4.0,
+        "market_brier": 0.8742250000000001
+      },
+      "std": {
+        "n": 0.0,
+        "n_valid": 0.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.016321015763596146,
+        "brier_strict": 0.016321015763596146,
+        "log_loss": 0.036100574644774605,
+        "ece": 0.012472191289246433,
+        "mean_tool_calls": 0.0,
+        "market_brier": 0.0
+      }
+    },
+    "sports": {
+      "per_seed": [
+        {
+          "n": 41,
+          "n_valid": 41,
+          "format_fail_rate": 0.0,
+          "brier": 0.22195853658536588,
+          "brier_strict": 0.22195853658536588,
+          "log_loss": 0.6354142523517856,
+          "ece": 0.14414634146341465,
+          "mean_tool_calls": 5.585365853658536,
+          "market_brier": 0.20721374390243905
+        },
+        {
+          "n": 41,
+          "n_valid": 41,
+          "format_fail_rate": 0.0,
+          "brier": 0.2205951219512195,
+          "brier_strict": 0.2205951219512195,
+          "log_loss": 0.6329451160763511,
+          "ece": 0.0751219512195122,
+          "mean_tool_calls": 5.2682926829268295,
+          "market_brier": 0.20721374390243905
+        },
+        {
+          "n": 41,
+          "n_valid": 41,
+          "format_fail_rate": 0.0,
+          "brier": 0.2155951219512195,
+          "brier_strict": 0.2155951219512195,
+          "log_loss": 0.616767595922086,
+          "ece": 0.10731707317073173,
+          "mean_tool_calls": 5.414634146341464,
+          "market_brier": 0.20721374390243905
+        }
+      ],
+      "mean": {
+        "n": 41.0,
+        "n_valid": 41.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.2193829268292683,
+        "brier_strict": 0.2193829268292683,
+        "log_loss": 0.6283756547834075,
+        "ece": 0.1088617886178862,
+        "mean_tool_calls": 5.4227642276422765,
+        "market_brier": 0.20721374390243905
+      },
+      "std": {
+        "n": 0.0,
+        "n_valid": 0.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.0027356076974813506,
+        "brier_strict": 0.0027356076974813506,
+        "log_loss": 0.008269801746216839,
+        "ece": 0.02820025084398059,
+        "mean_tool_calls": 0.1295721743943837,
+        "market_brier": 0.0
+      }
+    },
+    "technology": {
+      "per_seed": [
+        {
+          "n": 15,
+          "n_valid": 15,
+          "format_fail_rate": 0.0,
+          "brier": 0.18273999999999999,
+          "brier_strict": 0.18273999999999999,
+          "log_loss": 0.5520787864919594,
+          "ece": 0.18466666666666667,
+          "mean_tool_calls": 5.066666666666666,
+          "market_brier": 0.33242743333333336
+        },
+        {
+          "n": 15,
+          "n_valid": 15,
+          "format_fail_rate": 0.0,
+          "brier": 0.21868,
+          "brier_strict": 0.21868,
+          "log_loss": 0.6258617414464224,
+          "ece": 0.11866666666666666,
+          "mean_tool_calls": 5.466666666666667,
+          "market_brier": 0.33242743333333336
+        },
+        {
+          "n": 15,
+          "n_valid": 15,
+          "format_fail_rate": 0.0,
+          "brier": 0.18849333333333332,
+          "brier_strict": 0.18849333333333332,
+          "log_loss": 0.5654588793626478,
+          "ece": 0.30399999999999994,
+          "mean_tool_calls": 5.2,
+          "market_brier": 0.33242743333333336
+        }
+      ],
+      "mean": {
+        "n": 15.0,
+        "n_valid": 15.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.19663777777777777,
+        "brier_strict": 0.19663777777777777,
+        "log_loss": 0.5811331357670099,
+        "ece": 0.20244444444444443,
+        "mean_tool_calls": 5.2444444444444445,
+        "market_brier": 0.33242743333333336
+      },
+      "std": {
+        "n": 0.0,
+        "n_valid": 0.0,
+        "format_fail_rate": 0.0,
+        "brier": 0.015762188542658706,
+        "brier_strict": 0.015762188542658706,
+        "log_loss": 0.032096135238014155,
+        "ece": 0.07669918794940897,
+        "mean_tool_calls": 0.16629588385661973,
+        "market_brier": 0.0
+      }
+    }
+  }
+}
