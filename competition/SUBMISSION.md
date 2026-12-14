@@ -104,7 +104,7 @@ refusals, the policy flagged 4 of the trained model's 410 parsed answers in the 
 3 of the base model's 362.
 
 The blend weight was fitted on 66 validation questions, and every question is from Polymarket.
-Agent trajectories are not attached, and the post on X is not up yet at this commit.
+Agent trajectories are not attached.
 
 ## Acknowledgment
 
